@@ -31,7 +31,7 @@ struct LiquidGlassCardModifier<S: Shape>: ViewModifier {
                             }
                         }
                         .overlay {
-                            shape.strokeBorder(.white.opacity(0.24), lineWidth: 0.8)
+                            shape.stroke(Color.white.opacity(0.24), lineWidth: 0.8)
                         }
                 }
         }
