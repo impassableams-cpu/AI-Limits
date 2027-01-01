@@ -1,6 +1,6 @@
+import CoreGraphics
 import CoreImage
 import CoreML
-import CoreGraphics
 import CoreVideo
 import Foundation
 import UIKit
@@ -209,7 +209,8 @@ enum LocalModelInference {
                         bitsPerComponent: 8,
                         bytesPerRow: width * 4,
                         space: CGColorSpaceCreateDeviceRGB(),
-                        bitmapInfo: CGImageAlphaInfo.last.rawValue
+                        bitmapInfo: CGBitmapInfo.byteOrder32Big.rawValue
+                            | CGImageAlphaInfo.premultipliedLast.rawValue
                       ) else {
                     return false
                 }

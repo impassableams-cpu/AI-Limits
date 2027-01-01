@@ -1,5 +1,5 @@
-import CoreML
 import CoreGraphics
+import CoreML
 import StableDiffusion
 import UIKit
 

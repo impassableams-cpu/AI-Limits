@@ -96,20 +96,21 @@ final class A15EngineStore: ObservableObject {
     }
 
     private func restorePersistedModel() {
+        let validExtensions = Set(["mlmodelc", "mlpackage", "mlmodel"])
         if let modelName = UserDefaults.standard.string(forKey: Self.persistedModelNameKey) {
             let savedModelURL = modelsDirectory.appendingPathComponent(modelName, isDirectory: true)
             if Self.isDiffusionFolder(savedModelURL) {
                 loadDiffusion(from: savedModelURL)
                 return
             }
-            if FileManager.default.fileExists(atPath: savedModelURL.path) {
+            if FileManager.default.fileExists(atPath: savedModelURL.path),
+               validExtensions.contains(savedModelURL.pathExtension.lowercased()) {
                 loadCoreMLModel(from: savedModelURL, displayName: modelName)
                 return
-            } else {
-                UserDefaults.standard.removeObject(forKey: Self.persistedModelNameKey)
-                lastStatus = "Previously loaded Core ML model \(modelName) was not found. Import it again."
-                DiagnosticLogger.shared.recordError(context: "Core ML restore", message: lastStatus)
             }
+            UserDefaults.standard.removeObject(forKey: Self.persistedModelNameKey)
+            lastStatus = "Previously loaded model \(modelName) was not found or is unsupported. Import it again."
+            DiagnosticLogger.shared.recordError(context: "Model restore", message: lastStatus)
         }
 
         let savedItems = (try? FileManager.default.contentsOfDirectory(
@@ -128,7 +129,6 @@ final class A15EngineStore: ObservableObject {
             return
         }
 
-        let validExtensions = Set(["mlmodelc", "mlpackage", "mlmodel"])
         let savedModels = savedItems.filter { validExtensions.contains($0.pathExtension.lowercased()) }
         let compiledModels = savedModels.filter { $0.pathExtension.lowercased() == "mlmodelc" }
         let candidates = compiledModels.isEmpty ? savedModels : compiledModels
