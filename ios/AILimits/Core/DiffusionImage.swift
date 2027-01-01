@@ -10,6 +10,9 @@ enum DiffusionImage {
         imageCount: Int = 1,
         stepCount: Int = 20
     ) throws -> [CGImage] {
+        guard (1...24).contains(imageCount) else {
+            throw LocalInferenceError.invalidOutput("Stable Diffusion supports 1–24 images per generation.")
+        }
         let modelConfig = MLModelConfiguration()
         modelConfig.computeUnits = .cpuAndNeuralEngine
 
@@ -19,21 +22,30 @@ enum DiffusionImage {
             configuration: modelConfig,
             reduceMemory: true
         )
-        try pipeline.loadResources()
-        defer { pipeline.unloadResources() }
 
-        var config = StableDiffusionPipeline.Configuration(prompt: prompt)
-        config.imageCount = imageCount
-        config.stepCount = stepCount
-        config.seed = UInt32.random(in: 0...UInt32.max)
-        config.schedulerType = .dpmSolverMultistepScheduler
+        var generatedImages: [CGImage] = []
+        generatedImages.reserveCapacity(imageCount)
+        for _ in 0..<imageCount {
+            try pipeline.loadResources()
+            var config = StableDiffusionPipeline.Configuration(prompt: prompt)
+            config.imageCount = 1
+            config.stepCount = stepCount
+            config.seed = UInt32.random(in: 0...UInt32.max)
+            config.schedulerType = .dpmSolverMultistepScheduler
 
-        let images = try pipeline.generateImages(configuration: config) { _ in true }
-        let generatedImages = images.compactMap { $0 }
-        guard generatedImages.count == imageCount else {
-            throw LocalInferenceError.invalidOutput(
-                "Stable Diffusion produced \(generatedImages.count) of \(imageCount) requested images."
-            )
+            let images: [CGImage?]
+            do {
+                images = try pipeline.generateImages(configuration: config) { _ in true }
+            } catch {
+                pipeline.unloadResources()
+                throw error
+            }
+            pipeline.unloadResources()
+
+            guard let image = images.compactMap({ $0 }).first else {
+                throw LocalInferenceError.invalidOutput("Stable Diffusion did not produce every requested image.")
+            }
+            generatedImages.append(image)
         }
         return generatedImages
     }
