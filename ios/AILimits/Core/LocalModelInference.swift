@@ -1,5 +1,6 @@
 import CoreImage
 import CoreML
+import CoreGraphics
 import CoreVideo
 import Foundation
 import UIKit
@@ -175,6 +176,56 @@ enum LocalModelInference {
             }
         }
         throw unsupported(task: .image, output: output)
+    }
+
+    static func image(from image: CGImage) -> UIImage {
+        UIImage(cgImage: image)
+    }
+
+    static func video(from images: [CGImage]) throws -> GeneratedVideoFrames {
+        guard (2...24).contains(images.count), let firstImage = images.first else {
+            throw LocalInferenceError.invalidOutput("Stable Diffusion video requires 2–24 generated frames.")
+        }
+
+        let width = firstImage.width
+        let height = firstImage.height
+        guard (1...1024).contains(width), (1...1024).contains(height) else {
+            throw LocalInferenceError.invalidOutput("Stable Diffusion produced an unsupported frame size.")
+        }
+
+        let frameByteCount = width * height * 4
+        var rgba = [UInt8](repeating: 0, count: frameByteCount * images.count)
+        for (frameIndex, image) in images.enumerated() {
+            guard image.width == width, image.height == height else {
+                throw LocalInferenceError.invalidOutput("Stable Diffusion video frames have inconsistent dimensions.")
+            }
+
+            let rendered = rgba.withUnsafeMutableBytes { bytes -> Bool in
+                guard let baseAddress = bytes.baseAddress?.advanced(by: frameIndex * frameByteCount),
+                      let context = CGContext(
+                        data: baseAddress,
+                        width: width,
+                        height: height,
+                        bitsPerComponent: 8,
+                        bytesPerRow: width * 4,
+                        space: CGColorSpaceCreateDeviceRGB(),
+                        bitmapInfo: CGImageAlphaInfo.last.rawValue
+                      ) else {
+                    return false
+                }
+                context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+                return true
+            }
+            guard rendered else {
+                throw LocalInferenceError.invalidOutput("Could not encode Stable Diffusion video frame \(frameIndex).")
+            }
+        }
+        return GeneratedVideoFrames(
+            rgba: Data(rgba),
+            width: width,
+            height: height,
+            frameCount: images.count
+        )
     }
 
     static func video(from output: MLFeatureProvider) throws -> GeneratedVideoFrames {

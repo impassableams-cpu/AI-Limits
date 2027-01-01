@@ -67,38 +67,39 @@ jobs:
           mkdir -p dist/Payload
           cp -R "ios/build/Build/Products/Release-iphoneos/AI Limits.app" dist/Payload/
           cd dist
-          zip -qry "AI-Limits-0.13.ipa" Payload
-          ls -lh "AI-Limits-0.13.ipa"
+          zip -qry "AI-Limits-0.13.3.ipa" Payload
+          ls -lh "AI-Limits-0.13.3.ipa"
 
       - name: Upload IPA workflow artifact
         uses: actions/upload-artifact@v4
         with:
-          name: AI-Limits-0.13-ipa
-          path: dist/AI-Limits-0.13.ipa
+          name: AI-Limits-0.13.3-ipa
+          path: dist/AI-Limits-0.13.3.ipa
 
-      - name: Publish GitHub Release v0.13
+      - name: Publish GitHub Release v0.13.3
         if: startsWith(github.ref, 'refs/tags/')
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v0.13
-          name: "AI Limits v0.13"
+          tag_name: v0.13.3
+          name: "AI Limits v0.13.3"
           draft: false
           prerelease: false
           generate_release_notes: true
           overwrite_files: true
           body: |
-            ## AI Limits v0.13
+            ## AI Limits v0.13.3
 
-            - **Core ML and Stable Diffusion import**: Loads local Core ML models or a Stable Diffusion resource folder for image generation and restores it after relaunch.
+            - **Core ML and Stable Diffusion import**: Loads local Core ML models or Stable Diffusion folders for image/video generation and restores the pipeline after relaunch.
             - **Persistent error log**: App launches, model import/load failures, and generation errors are retained across relaunches. Use **Export Log** to share `AI-Limits.log`.
             - **Local Core ML inference**: Import a single all-in-one model from Files; model weights are not bundled and no cloud service is used.
-            - **Text, image, video, and audio**: Runs only output formats supported by the loaded model and reports incompatible model schemas instead of generating procedural previews.
+            - **Stable Diffusion image/video**: Generates images and multi-frame video through Apple's pipeline using CPU + Neural Engine.
+            - **Text, image, video, and audio**: Reports incompatible model schemas instead of generating procedural previews.
             - **Inference profiles**: Low, Medium, High, and Ultra set effort inputs when the model exposes them; generation duration is measured.
             - **Developer diagnostics HUD**: Optional overlay for elapsed time, memory, thermal state, active model, task, and profile.
             - **Liquid Glass + processor selection**: Keeps the native iOS 26 glass design and provides Auto, CPU, GPU, and Neural Engine compute choices.
 
             ### Install in LiveContainer
-            1. Download `AI-Limits-0.13.ipa` below.
-            2. Open **LiveContainer** → tap **+** → select `AI-Limits-0.13.ipa`.
+            1. Download `AI-Limits-0.13.3.ipa` below.
+            2. Open **LiveContainer** → tap **+** → select `AI-Limits-0.13.3.ipa`.
             3. Use **+ Insert CoreML** in any studio to select a local model.
-          files: dist/AI-Limits-0.13.ipa
+          files: dist/AI-Limits-0.13.3.ipa

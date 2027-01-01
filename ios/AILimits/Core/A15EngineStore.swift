@@ -15,7 +15,7 @@ final class A15EngineStore: ObservableObject {
     @Published var loadedModelInputs: [String] = []
     @Published var loadedModelOutputs: [String] = []
     @Published var profileControlsAvailable = false
-    @Published var lastStatus: String = "AI Limits v0.13 • Import a local Core ML model"
+    @Published var lastStatus: String = "AI Limits v0.13.3 • Import a local Core ML model"
     @Published var isGenerating: Bool = false
     @Published var selectedProfileIndex: Int = UserDefaults.standard.object(forKey: "generationProfile") == nil
         ? 2
@@ -112,12 +112,24 @@ final class A15EngineStore: ObservableObject {
             }
         }
 
-        let validExtensions = Set(["mlmodelc", "mlpackage", "mlmodel"])
-        let savedModels = (try? FileManager.default.contentsOfDirectory(
+        let savedItems = (try? FileManager.default.contentsOfDirectory(
             at: modelsDirectory,
             includingPropertiesForKeys: nil,
             options: [.skipsHiddenFiles]
-        ))?.filter { validExtensions.contains($0.pathExtension.lowercased()) } ?? []
+        )) ?? []
+        let diffusionFolders = savedItems.filter(Self.isDiffusionFolder)
+        if diffusionFolders.count == 1, let folder = diffusionFolders.first {
+            loadDiffusion(from: folder)
+            return
+        }
+        if diffusionFolders.count > 1 {
+            lastStatus = "Multiple Stable Diffusion folders found. Import one folder to select it."
+            DiagnosticLogger.shared.recordError(context: "Stable Diffusion restore", message: lastStatus)
+            return
+        }
+
+        let validExtensions = Set(["mlmodelc", "mlpackage", "mlmodel"])
+        let savedModels = savedItems.filter { validExtensions.contains($0.pathExtension.lowercased()) }
         let compiledModels = savedModels.filter { $0.pathExtension.lowercased() == "mlmodelc" }
         let candidates = compiledModels.isEmpty ? savedModels : compiledModels
 
@@ -296,14 +308,23 @@ final class A15EngineStore: ObservableObject {
         profileControlsAvailable = false
         activeModelSizeMB = max(Self.directorySize(at: folder) / (1024 * 1024), 1)
         UserDefaults.standard.set(folder.lastPathComponent, forKey: Self.persistedModelNameKey)
-        lastStatus = "Active Stable Diffusion: \(folder.lastPathComponent) (images only)"
+        lastStatus = "Active Stable Diffusion: \(folder.lastPathComponent) (CPU + Neural Engine)"
         refreshStats()
     }
 
     nonisolated private static func isDiffusionFolder(_ url: URL) -> Bool {
-        ["TextEncoder.mlmodelc", "VAEDecoder.mlmodelc", "vocab.json", "merges.txt"].allSatisfy {
-            FileManager.default.fileExists(atPath: url.appendingPathComponent($0).path)
-        }
+        var isDirectory: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: url.path, isDirectory: &isDirectory),
+              isDirectory.boolValue else { return false }
+        let hasTextEncoder = FileManager.default.fileExists(
+            atPath: url.appendingPathComponent("TextEncoder.mlmodelc").path
+        )
+        let hasUnet = FileManager.default.fileExists(atPath: url.appendingPathComponent("Unet.mlmodelc").path)
+            || FileManager.default.fileExists(atPath: url.appendingPathComponent("UnetChunk1.mlmodelc").path)
+        let hasDecoder = FileManager.default.fileExists(
+            atPath: url.appendingPathComponent("VAEDecoder.mlmodelc").path
+        )
+        return hasTextEncoder && hasUnet && hasDecoder
     }
 
     func generateText(prompt: String) async throws -> String {
@@ -316,10 +337,11 @@ final class A15EngineStore: ObservableObject {
     func generateImage(prompt: String, dimension: UInt32) async throws -> UIImage {
         try await runGeneration(task: .image) {
             if let folder = self.diffusionFolder {
-                let units = self.selectedComputeUnits
-                return try await Task.detached(priority: .userInitiated) {
-                    try DiffusionImage.generate(prompt: prompt, folder: folder, units: units)
-                }.value
+                let images = try await self.generateDiffusionImages(prompt: prompt, folder: folder, count: 1)
+                guard let image = images.first else {
+                    throw LocalInferenceError.invalidOutput("Stable Diffusion produced no image.")
+                }
+                return LocalModelInference.image(from: image)
             }
             let output = try await self.predict(
                 prompt: prompt,
@@ -338,6 +360,21 @@ final class A15EngineStore: ObservableObject {
         fps: Int32
     ) async throws -> URL {
         try await runGeneration(task: .video) {
+            if let folder = self.diffusionFolder {
+                let images = try await self.generateDiffusionImages(
+                    prompt: prompt,
+                    folder: folder,
+                    count: Int(frameCount)
+                )
+                let frames = try LocalModelInference.video(from: images)
+                return try VideoExporter.exportMP4(
+                    rgbaFrames: frames.rgba,
+                    width: frames.width,
+                    height: frames.height,
+                    frameCount: frames.frameCount,
+                    fps: fps
+                )
+            }
             let output = try await self.predict(
                 prompt: prompt,
                 task: .video,
@@ -402,6 +439,28 @@ final class A15EngineStore: ObservableObject {
         }.value
     }
 
+    private func generateDiffusionImages(
+        prompt: String,
+        folder: URL,
+        count: Int
+    ) async throws -> [CGImage] {
+        guard (1...24).contains(count) else {
+            throw LocalInferenceError.invalidOutput("Stable Diffusion supports 1–24 images per generation.")
+        }
+        guard !prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            throw LocalInferenceError.invalidOutput("Enter a prompt before generating.")
+        }
+        let profile = LocalInferenceProfile.load(UInt32(min(max(selectedProfileIndex, 0), 3)))
+        return try await Task.detached(priority: .userInitiated) {
+            try DiffusionImage.generate(
+                prompt: prompt,
+                folder: folder,
+                imageCount: count,
+                stepCount: profile.steps
+            )
+        }.value
+    }
+
     private func runGeneration<Result>(
         task: LocalInferenceTask,
         operation: () async throws -> Result
@@ -412,7 +471,7 @@ final class A15EngineStore: ObservableObject {
             DiagnosticLogger.shared.recordError(context: "\(task.rawValue) generation", error: error)
             throw error
         }
-        guard activeMLModel != nil || (task == .image && diffusionFolder != nil) else {
+        guard activeMLModel != nil || (diffusionFolder != nil && (task == .image || task == .video)) else {
             let error = LocalInferenceError.modelNotLoaded
             lastStatus = error.localizedDescription
             DiagnosticLogger.shared.recordError(context: "\(task.rawValue) generation", error: error)

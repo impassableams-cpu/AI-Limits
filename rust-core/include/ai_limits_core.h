@@ -35,7 +35,7 @@ typedef struct {
     uint32_t effort;
 } AiGenerationProfile;
 
-/// Returns static metadata string: "AI Limits v0.13 (A15 Bionic | 4096 MiB Cap)".
+/// Returns static metadata string: "AI Limits v0.13.3 (A15 Bionic | 4096 MiB Cap)".
 const char* ai_limits_version_info(void);
 
 /// Initializes the global A15 Bionic memory guard with a strict 4096 MiB ceiling.

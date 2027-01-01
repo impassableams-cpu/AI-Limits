@@ -1,13 +1,13 @@
-# AI Limits (`v0.13`)
+# AI Limits (`v0.13.3`)
 
 **Target:** Apple A15 Bionic (6 GB unified RAM • **4,096 MiB hard cap**)  
 **Stack:** Rust memory guard and inference profiles + Swift Core ML/SwiftUI + AVFoundation
 
 ## Local model setup
 
-AI Limits does not bundle model weights or generate procedural stand-ins. Import one compatible `.mlmodelc`, `.mlpackage`, or `.mlmodel` through the **Models** screen. Image generation also accepts a converted Stable Diffusion resource folder containing `TextEncoder.mlmodelc`, `VAEDecoder.mlmodelc`, `vocab.json`, and `merges.txt`. Inference runs on-device using the selected Core ML compute units; there are no cloud calls.
+AI Limits does not bundle model weights or generate procedural stand-ins. Import one compatible `.mlmodelc`, `.mlpackage`, or `.mlmodel` through the **Models** screen. Image and video generation also accept a converted Stable Diffusion resource folder containing `TextEncoder.mlmodelc`, `Unet.mlmodelc` (or `UnetChunk1.mlmodelc` and `UnetChunk2.mlmodelc`), `VAEDecoder.mlmodelc`, `vocab.json`, and `merges.txt`. Stable Diffusion generation uses the CPU and Neural Engine. A single discovered Stable Diffusion folder in `Documents/Models` is restored automatically at launch. Inference runs on-device; there are no cloud calls.
 
-The model must expose a required String prompt input. Scalar inputs whose names identify token limits, temperature, steps, seed, width, height, frame count, duration, effort/quality, or frame rate are populated from the controls. Unsupported required inputs are reported rather than silently ignored. Speed profiles only affect inference when the model exposes corresponding effort inputs.
+An individual Core ML model must expose a required String prompt input. Stable Diffusion resource folders use Apple's pipeline/tokenizer adapter instead of the single-model String-input runner. Scalar inputs whose names identify token limits, temperature, steps, seed, width, height, frame count, duration, effort/quality, or frame rate are populated from the controls. Unsupported required inputs are reported rather than silently ignored. Speed profiles only affect inference when the model exposes corresponding effort inputs.
 
 Supported output contracts:
 - **Chat text:** a String output.
@@ -15,7 +15,7 @@ Supported output contracts:
 - **Video:** a named `video`/`frame` rank-4 `[T,C,H,W]` / `[T,H,W,C]` or singleton-batch rank-5 RGB(A)/grayscale multi-array, with 2–24 frames.
 - **Speech/audio:** a named `audio`/`wave`/`sample`/`pcm` rank-1 or singleton-channel rank-2 multi-array.
 
-The runtime displays model inputs and outputs after loading. Models requiring tokenizer-specific tensor inputs, split pipelines, or output formats outside these contracts need a dedicated adapter and will return an explicit unsupported-schema error. The Will Smith eating spaghetti prompt is prefilled in the Image and Video studios for manual model acceptance testing; output quality depends on the imported model.
+The runtime displays model inputs and outputs after loading. Models requiring unsupported tokenizer-specific tensor inputs, split pipelines, or output formats need a dedicated adapter and return an explicit unsupported-schema error. Apple's Stable Diffusion resource-folder pipeline is supported for image and multi-frame video generation. The Will Smith eating spaghetti prompt is prefilled in the Image and Video studios for manual model acceptance testing; output quality depends on the imported model.
 
 ## Speed / quality and diagnostics
 
@@ -33,4 +33,4 @@ The iOS build uses Rust for the memory guard and inference profile configuration
 
 ## Install on iPhone (LiveContainer)
 
-Download `AI-Limits-0.13.ipa` from the **v0.13** GitHub Release and import it into **LiveContainer**. Tap **+ Insert CoreML** in any studio to choose a model. Errors and app launches are saved in `Documents/Logs/AI-Limits.log`; use **Export Log** to share the file.
+Download `AI-Limits-0.13.3.ipa` from the **v0.13.3** GitHub Release and import it into **LiveContainer**. Tap **+ Insert CoreML** in any studio to choose a model. Errors and app launches are saved in `Documents/Logs/AI-Limits.log`; use **Export Log** to share the file.

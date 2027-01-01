@@ -1,31 +1,40 @@
 import CoreML
+import CoreGraphics
 import StableDiffusion
 import UIKit
 
 enum DiffusionImage {
-    static func generate(prompt: String, folder: URL, units: MLComputeUnits) throws -> UIImage {
+    static func generate(
+        prompt: String,
+        folder: URL,
+        imageCount: Int = 1,
+        stepCount: Int = 20
+    ) throws -> [CGImage] {
         let modelConfig = MLModelConfiguration()
-        modelConfig.computeUnits = units
+        modelConfig.computeUnits = .cpuAndNeuralEngine
 
         let pipeline = try StableDiffusionPipeline(
             resourcesAt: folder,
             controlNet: [],
             configuration: modelConfig,
-            disableSafety: false,
             reduceMemory: true
         )
         try pipeline.loadResources()
         defer { pipeline.unloadResources() }
 
         var config = StableDiffusionPipeline.Configuration(prompt: prompt)
-        config.stepCount = 20
+        config.imageCount = imageCount
+        config.stepCount = stepCount
         config.seed = UInt32.random(in: 0...UInt32.max)
         config.schedulerType = .dpmSolverMultistepScheduler
 
         let images = try pipeline.generateImages(configuration: config) { _ in true }
-        guard let image = images.compactMap({ $0 }).first else {
-            throw LocalInferenceError.invalidOutput("No image was produced.")
+        let generatedImages = images.compactMap { $0 }
+        guard generatedImages.count == imageCount else {
+            throw LocalInferenceError.invalidOutput(
+                "Stable Diffusion produced \(generatedImages.count) of \(imageCount) requested images."
+            )
         }
-        return UIImage(cgImage: image)
+        return generatedImages
     }
 }
