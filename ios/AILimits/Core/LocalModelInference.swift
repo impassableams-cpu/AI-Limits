@@ -76,7 +76,7 @@ enum LocalModelInference {
 
         var features: [String: Any] = [:]
         var hasPrompt = false
-        let seed = Int64.random(in: 1...Int32.max)
+        let seed = Int64.random(in: 1...Int64(Int32.max))
 
         for (name, description) in model.modelDescription.inputDescriptionsByName {
             let key = name.lowercased()
