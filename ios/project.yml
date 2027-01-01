@@ -5,10 +5,15 @@ options:
     iOS: "18.0"
   xcodeVersion: "26.0"
 
+packages:
+  StableDiffusion:
+    url: https://github.com/apple/ml-stable-diffusion
+    exactVersion: 1.1.1
+
 settings:
   base:
-    MARKETING_VERSION: "0.12.5"
-    CURRENT_PROJECT_VERSION: "14"
+    MARKETING_VERSION: "0.13"
+    CURRENT_PROJECT_VERSION: "15"
     SWIFT_VERSION: "5.10"
     TARGETED_DEVICE_FAMILY: "1"
     CODE_SIGNING_ALLOWED: NO
@@ -44,6 +49,8 @@ targets:
         ENABLE_USER_SCRIPT_SANDBOXING: NO
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
     dependencies:
+      - package: StableDiffusion
+        product: StableDiffusion
       - sdk: CoreML.framework
       - sdk: CoreImage.framework
       - sdk: Metal.framework
