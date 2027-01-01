@@ -1,11 +1,11 @@
-# AI Limits (`v0.12.1`)
+# AI Limits (`v0.13`)
 
 **Target:** Apple A15 Bionic (6 GB unified RAM • **4,096 MiB hard cap**)  
 **Stack:** Rust memory guard and inference profiles + Swift Core ML/SwiftUI + AVFoundation
 
 ## Local model setup
 
-AI Limits does not bundle model weights or generate procedural stand-ins. Import one compatible `.mlmodelc`, `.mlpackage`, or `.mlmodel` through the **Models** screen. Inference runs on-device using the selected Core ML compute units; there are no cloud calls.
+AI Limits does not bundle model weights or generate procedural stand-ins. Import one compatible `.mlmodelc`, `.mlpackage`, or `.mlmodel` through the **Models** screen. Image generation also accepts a converted Stable Diffusion resource folder containing `TextEncoder.mlmodelc`, `VAEDecoder.mlmodelc`, `vocab.json`, and `merges.txt`. Inference runs on-device using the selected Core ML compute units; there are no cloud calls.
 
 The model must expose a required String prompt input. Scalar inputs whose names identify token limits, temperature, steps, seed, width, height, frame count, duration, effort/quality, or frame rate are populated from the controls. Unsupported required inputs are reported rather than silently ignored. Speed profiles only affect inference when the model exposes corresponding effort inputs.
 
@@ -19,7 +19,7 @@ The runtime displays model inputs and outputs after loading. Models requiring to
 
 ## Speed / quality and diagnostics
 
-Choose **Low**, **Medium**, **High**, or **Ultra**. These profiles increase the model effort parameters when the imported model exposes matching scalar inputs; the app reports measured generation duration in seconds or minutes and does not promise fixed completion times. The opt-in game-style diagnostics HUD is controlled under **Models → Developer Options** and shows elapsed time, memory, thermal state, selected profile, active model, and task. iOS does not expose a reliable public live GPU or Neural Engine utilization counter.
+Choose **Low**, **Medium**, **High**, or **Ultra**. These profiles increase the model effort parameters when the imported model exposes matching scalar inputs; the app reports measured generation duration in seconds or minutes and does not promise fixed completion times. Select **Auto**, **CPU**, **GPU**, or **NPU** to choose Core ML compute units. The opt-in game-style diagnostics HUD is controlled under **Models → Developer Options** and shows elapsed time, memory, thermal state, selected profile, active model, and task. iOS does not expose a reliable public live GPU or Neural Engine utilization counter.
 
 ## Run Rust core locally
 
@@ -33,4 +33,4 @@ The iOS build uses Rust for the memory guard and inference profile configuration
 
 ## Install on iPhone (LiveContainer)
 
-Download `AI-Limits-0.12.1.ipa` from the **v0.12.1** GitHub Release and import it into **LiveContainer**. Tap **+ Insert CoreML** in any studio to choose a model. Errors and app launches are saved in `Documents/Logs/AI-Limits.log`; use **Export Log** to share the file.
+Download `AI-Limits-0.13.ipa` from the **v0.13** GitHub Release and import it into **LiveContainer**. Tap **+ Insert CoreML** in any studio to choose a model. Errors and app launches are saved in `Documents/Logs/AI-Limits.log`; use **Export Log** to share the file.

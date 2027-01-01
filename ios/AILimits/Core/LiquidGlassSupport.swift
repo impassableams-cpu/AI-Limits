@@ -93,7 +93,7 @@ struct MemoryGuardPill: View {
             Text("A15 • \(engine.reservedMB)/\(engine.hardCapMB) MB")
                 .font(.caption.weight(.semibold).monospacedDigit())
             Spacer(minLength: 4)
-            Text("v0.12.5")
+            Text("v0.13")
                 .font(.caption2.weight(.medium))
                 .foregroundStyle(.secondary)
         }
@@ -122,6 +122,7 @@ struct InferenceProfilePicker: View {
             Text("Low is fastest • Ultra is highest effort / slowest")
                 .font(.caption2)
                 .foregroundStyle(.secondary)
+            ComputeUnitPicker()
         }
     }
 }

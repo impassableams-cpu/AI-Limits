@@ -10,13 +10,12 @@ final class A15EngineStore: ObservableObject {
     @Published var deviceRAMMB: UInt64 = 6_144
     @Published var evictionCount: UInt32 = 0
     @Published var availableOSMemoryMB: UInt64 = 0
-    @Published var computeUnitLabel: String = "A15 All (CPU + GPU + NE)"
     @Published var loadedModelName: String? = nil
     @Published var activeModelSizeMB: UInt64 = 0
     @Published var loadedModelInputs: [String] = []
     @Published var loadedModelOutputs: [String] = []
     @Published var profileControlsAvailable = false
-    @Published var lastStatus: String = "AI Limits v0.12.5 • Import a local Core ML model"
+    @Published var lastStatus: String = "AI Limits v0.13 • Import a local Core ML model"
     @Published var isGenerating: Bool = false
     @Published var selectedProfileIndex: Int = UserDefaults.standard.object(forKey: "generationProfile") == nil
         ? 2
@@ -27,8 +26,13 @@ final class A15EngineStore: ObservableObject {
     @Published var thermalStateLabel: String = "Unknown"
     @Published var generationStartedAt: Date?
 
-    var selectedComputeUnits: MLComputeUnits = .all
+    @Published var computeChoice = ComputeChoice(
+        rawValue: UserDefaults.standard.string(forKey: "computeChoice") ?? ""
+    ) ?? .auto
+    var selectedComputeUnits: MLComputeUnits { computeChoice.units }
+    var computeUnitLabel: String { computeChoice.label }
     private var activeMLModel: MLModel? = nil
+    private var diffusionFolder: URL? = nil
     private static let persistedModelNameKey = "activeCoreMLModelName"
 
     var documentsDirectory: URL {
@@ -67,6 +71,15 @@ final class A15EngineStore: ObservableObject {
         UserDefaults.standard.set(selectedProfileIndex, forKey: "generationProfile")
     }
 
+    func setComputeChoice(_ choice: ComputeChoice) {
+        guard !isGenerating, choice != computeChoice else { return }
+        computeChoice = choice
+        UserDefaults.standard.set(choice.rawValue, forKey: "computeChoice")
+        if activeMLModel != nil, let name = loadedModelName {
+            loadCoreMLModel(from: modelsDirectory.appendingPathComponent(name), displayName: name)
+        }
+    }
+
     func setDiagnosticsHUDVisible(_ visible: Bool) {
         showsDiagnosticsHUD = visible
         UserDefaults.standard.set(visible, forKey: "showsDiagnosticsHUD")
@@ -85,6 +98,10 @@ final class A15EngineStore: ObservableObject {
     private func restorePersistedModel() {
         if let modelName = UserDefaults.standard.string(forKey: Self.persistedModelNameKey) {
             let savedModelURL = modelsDirectory.appendingPathComponent(modelName, isDirectory: true)
+            if Self.isDiffusionFolder(savedModelURL) {
+                loadDiffusion(from: savedModelURL)
+                return
+            }
             if FileManager.default.fileExists(atPath: savedModelURL.path) {
                 loadCoreMLModel(from: savedModelURL, displayName: modelName)
                 return
@@ -133,6 +150,21 @@ final class A15EngineStore: ObservableObject {
 
             let ext = cleanURL.pathExtension.lowercased()
             let validExts = Set(["mlmodelc", "mlpackage", "mlmodel"])
+            if Self.isDiffusionFolder(cleanURL) {
+                let sizeMB = Self.directorySize(at: cleanURL) / (1024 * 1024)
+                guard sizeMB <= hardCapMB else {
+                    lastStatus = "Rejected \(cleanURL.lastPathComponent): \(sizeMB) MB exceeds the cap."
+                    DiagnosticLogger.shared.recordError(context: "Model import", message: lastStatus)
+                    return
+                }
+                let destination = modelsDirectory.appendingPathComponent(cleanURL.lastPathComponent, isDirectory: true)
+                if destination.standardizedFileURL.path != cleanURL.path {
+                    if fm.fileExists(atPath: destination.path) { try fm.removeItem(at: destination) }
+                    try fm.copyItem(at: cleanURL, to: destination)
+                }
+                loadDiffusion(from: destination)
+                return
+            }
             let sourceURL: URL
             if isDirectory.boolValue && !validExts.contains(ext) {
                 let components = Self.findCompiledComponents(inside: cleanURL)
@@ -181,6 +213,7 @@ final class A15EngineStore: ObservableObject {
         UserDefaults.standard.removeObject(forKey: Self.persistedModelNameKey)
         ai_limits_release_modality(AI_MODALITY_TEXT)
         activeMLModel = nil
+        diffusionFolder = nil
         loadedModelName = nil
         loadedModelInputs = []
         loadedModelOutputs = []
@@ -253,6 +286,26 @@ final class A15EngineStore: ObservableObject {
         }
     }
 
+    private func loadDiffusion(from folder: URL) {
+        ai_limits_release_modality(AI_MODALITY_TEXT)
+        activeMLModel = nil
+        diffusionFolder = folder
+        loadedModelName = folder.lastPathComponent
+        loadedModelInputs = []
+        loadedModelOutputs = []
+        profileControlsAvailable = false
+        activeModelSizeMB = max(Self.directorySize(at: folder) / (1024 * 1024), 1)
+        UserDefaults.standard.set(folder.lastPathComponent, forKey: Self.persistedModelNameKey)
+        lastStatus = "Active Stable Diffusion: \(folder.lastPathComponent) (images only)"
+        refreshStats()
+    }
+
+    nonisolated private static func isDiffusionFolder(_ url: URL) -> Bool {
+        ["TextEncoder.mlmodelc", "VAEDecoder.mlmodelc", "vocab.json", "merges.txt"].allSatisfy {
+            FileManager.default.fileExists(atPath: url.appendingPathComponent($0).path)
+        }
+    }
+
     func generateText(prompt: String) async throws -> String {
         try await runGeneration(task: .text) {
             let output = try await self.predict(prompt: prompt, task: .text)
@@ -262,6 +315,12 @@ final class A15EngineStore: ObservableObject {
 
     func generateImage(prompt: String, dimension: UInt32) async throws -> UIImage {
         try await runGeneration(task: .image) {
+            if let folder = self.diffusionFolder {
+                let units = self.selectedComputeUnits
+                return try await Task.detached(priority: .userInitiated) {
+                    try DiffusionImage.generate(prompt: prompt, folder: folder, units: units)
+                }.value
+            }
             let output = try await self.predict(
                 prompt: prompt,
                 task: .image,
@@ -353,7 +412,7 @@ final class A15EngineStore: ObservableObject {
             DiagnosticLogger.shared.recordError(context: "\(task.rawValue) generation", error: error)
             throw error
         }
-        guard activeMLModel != nil else {
+        guard activeMLModel != nil || (task == .image && diffusionFolder != nil) else {
             let error = LocalInferenceError.modelNotLoaded
             lastStatus = error.localizedDescription
             DiagnosticLogger.shared.recordError(context: "\(task.rawValue) generation", error: error)
