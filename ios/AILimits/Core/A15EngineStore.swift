@@ -16,7 +16,7 @@ final class A15EngineStore: ObservableObject {
     @Published var loadedModelInputs: [String] = []
     @Published var loadedModelOutputs: [String] = []
     @Published var profileControlsAvailable = false
-    @Published var lastStatus: String = "AI Limits v0.12.1 • Import a local Core ML model"
+    @Published var lastStatus: String = "AI Limits v0.12.5 • Import a local Core ML model"
     @Published var isGenerating: Bool = false
     @Published var selectedProfileIndex: Int = UserDefaults.standard.object(forKey: "generationProfile") == nil
         ? 2
