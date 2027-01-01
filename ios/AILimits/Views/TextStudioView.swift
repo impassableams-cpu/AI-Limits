@@ -126,7 +126,7 @@ struct TextStudioView: View {
     private var headerCard: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack {
-                Text("Local Core ML • Rust profiles")
+                Text("Optional local model • Rust profiles")
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(.cyan)
                 Spacer()
@@ -134,7 +134,7 @@ struct TextStudioView: View {
                     .font(.caption2)
                     .foregroundStyle(.secondary)
             }
-            Text(engine.loadedModelName ?? "Import a compatible all-in-one local Core ML model")
+            Text(engine.loadedModelName ?? "Text generation needs an optional compatible local model")
                 .font(.caption)
                 .foregroundStyle(.white.opacity(0.85))
             Text(engine.lastStatus)

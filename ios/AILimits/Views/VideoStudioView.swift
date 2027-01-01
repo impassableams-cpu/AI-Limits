@@ -23,6 +23,8 @@ struct VideoStudioView: View {
                     }
                 ScrollView {
                     VStack(alignment: .leading, spacing: 16) {
+                        DefaultStableDiffusionSetupCard()
+
                         VStack(alignment: .leading, spacing: 12) {
                             Label("Video Prompt (up to 512×512)", systemImage: "video.fill")
                                 .font(.headline)
@@ -88,7 +90,7 @@ struct VideoStudioView: View {
                                     .padding(.vertical, 12)
                             }
                             .liquidGlass(in: Capsule(), tint: .orange, interactive: true)
-                            .disabled(engine.isGenerating)
+                            .disabled(engine.isGenerating || !engine.hasInferenceModel)
 
                             EngineStatusLine()
                         }

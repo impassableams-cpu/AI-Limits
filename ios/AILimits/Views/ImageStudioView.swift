@@ -19,6 +19,8 @@ struct ImageStudioView: View {
                     }
                 ScrollView {
                     VStack(alignment: .leading, spacing: 16) {
+                        DefaultStableDiffusionSetupCard()
+
                         VStack(alignment: .leading, spacing: 12) {
                             Label("Image Prompt", systemImage: "photo.fill")
                                 .font(.headline)
@@ -64,7 +66,7 @@ struct ImageStudioView: View {
                                     .padding(.vertical, 12)
                             }
                             .liquidGlass(in: Capsule(), tint: .purple, interactive: true)
-                            .disabled(engine.isGenerating)
+                            .disabled(engine.isGenerating || !engine.hasInferenceModel)
 
                             EngineStatusLine()
                         }

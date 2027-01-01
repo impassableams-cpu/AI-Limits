@@ -9,7 +9,7 @@ struct CoreMLImportButton: View {
         Button {
             isImporterPresented = true
         } label: {
-            Label("Insert CoreML", systemImage: "plus")
+            Label("Optional Model", systemImage: "plus")
         }
         .fileImporter(
             isPresented: $isImporterPresented,
@@ -23,8 +23,8 @@ struct CoreMLImportButton: View {
                 }
             case .failure(let error):
                 if (error as? CocoaError)?.code != .userCancelled {
-                    engine.lastStatus = "Core ML picker failed: \(error.localizedDescription)"
-                    DiagnosticLogger.shared.recordError(context: "Core ML picker", error: error)
+                    engine.lastStatus = "Optional model picker failed: \(error.localizedDescription)"
+                    DiagnosticLogger.shared.recordError(context: "Optional model picker", error: error)
                 }
             }
         }

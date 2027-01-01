@@ -15,7 +15,7 @@ final class A15EngineStore: ObservableObject {
     @Published var loadedModelInputs: [String] = []
     @Published var loadedModelOutputs: [String] = []
     @Published var profileControlsAvailable = false
-    @Published var lastStatus: String = "AI Limits v0.13.3 • Import a local Core ML model"
+    @Published var lastStatus: String = "AI Limits v0.13.5 • Set up the default image model or add an optional local model"
     @Published var isGenerating: Bool = false
     @Published var selectedProfileIndex: Int = UserDefaults.standard.object(forKey: "generationProfile") == nil
         ? 2
@@ -25,15 +25,21 @@ final class A15EngineStore: ObservableObject {
     @Published var activeTaskLabel: String = "Idle"
     @Published var thermalStateLabel: String = "Unknown"
     @Published var generationStartedAt: Date?
+    @Published var isCheckingDefaultModelSize = false
+    @Published var isDownloadingDefaultModel = false
+    @Published var defaultModelStatus = ""
 
     @Published var computeChoice = ComputeChoice(
         rawValue: UserDefaults.standard.string(forKey: "computeChoice") ?? ""
     ) ?? .auto
     var selectedComputeUnits: MLComputeUnits { computeChoice.units }
     var computeUnitLabel: String { computeChoice.label }
+    var hasInferenceModel: Bool { activeMLModel != nil || diffusionFolder != nil }
     private var activeMLModel: MLModel? = nil
     private var diffusionFolder: URL? = nil
     private static let persistedModelNameKey = "activeCoreMLModelName"
+
+    var hasStableDiffusionModel: Bool { diffusionFolder != nil }
 
     var documentsDirectory: URL {
         FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first!
@@ -83,6 +89,40 @@ final class A15EngineStore: ObservableObject {
     func setDiagnosticsHUDVisible(_ visible: Bool) {
         showsDiagnosticsHUD = visible
         UserDefaults.standard.set(visible, forKey: "showsDiagnosticsHUD")
+    }
+
+    func checkDefaultModelDownloadSize() async -> Int64? {
+        guard !isCheckingDefaultModelSize, !isDownloadingDefaultModel else { return nil }
+        isCheckingDefaultModelSize = true
+        defaultModelStatus = "Checking the official model archive size..."
+        defer { isCheckingDefaultModelSize = false }
+        do {
+            let size = try await DefaultStableDiffusionInstaller.archiveSize()
+            defaultModelStatus = "Download size: \(ByteCountFormatter.string(fromByteCount: size, countStyle: .file))"
+            return size
+        } catch {
+            defaultModelStatus = "Model size check failed: \(error.localizedDescription)"
+            DiagnosticLogger.shared.recordError(context: "Default model size check", error: error)
+            return nil
+        }
+    }
+
+    func downloadDefaultModel(expectedArchiveSize: Int64) async {
+        guard !isDownloadingDefaultModel, !isCheckingDefaultModelSize else { return }
+        isDownloadingDefaultModel = true
+        defaultModelStatus = "Downloading the Stable Diffusion 1.5 model. This may take a while..."
+        defer { isDownloadingDefaultModel = false }
+        do {
+            let folder = try await DefaultStableDiffusionInstaller.install(
+                expectedArchiveSize: expectedArchiveSize,
+                in: modelsDirectory
+            )
+            loadDiffusion(from: folder)
+            defaultModelStatus = "Built-in Stable Diffusion model is ready."
+        } catch {
+            defaultModelStatus = "Model download failed: \(error.localizedDescription)"
+            DiagnosticLogger.shared.recordError(context: "Default model download", error: error)
+        }
     }
 
     private func refreshThermalState() {

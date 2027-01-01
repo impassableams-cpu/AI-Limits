@@ -1,6 +1,6 @@
 [package]
 name = "ai_limits_core"
-version = "0.13.3"
+version = "0.13.5"
 edition = "2021"
 authors = ["Hotfix"]
 description = "A15 Bionic local Core ML inference profiles and strict 4 GB RAM guard."

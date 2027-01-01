@@ -32,7 +32,7 @@ pub struct AiGenerationProfile {
     pub effort: u32,
 }
 
-static VERSION_INFO: &[u8] = b"AI Limits v0.13.3 (A15 Bionic | 4096 MiB Cap)\0";
+static VERSION_INFO: &[u8] = b"AI Limits v0.13.5 (A15 Bionic | 4096 MiB Cap)\0";
 
 #[no_mangle]
 pub extern "C" fn ai_limits_version_info() -> *const c_char {

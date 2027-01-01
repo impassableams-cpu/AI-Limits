@@ -9,11 +9,14 @@ packages:
   StableDiffusion:
     url: https://github.com/apple/ml-stable-diffusion
     exactVersion: 1.1.1
+  ZIPFoundation:
+    url: https://github.com/weichsel/ZIPFoundation
+    exactVersion: 0.9.21
 
 settings:
   base:
-    MARKETING_VERSION: "0.13.3"
-    CURRENT_PROJECT_VERSION: "16"
+    MARKETING_VERSION: "0.13.5"
+    CURRENT_PROJECT_VERSION: "17"
     SWIFT_VERSION: "5.10"
     TARGETED_DEVICE_FAMILY: "1"
     CODE_SIGNING_ALLOWED: NO
@@ -51,6 +54,8 @@ targets:
     dependencies:
       - package: StableDiffusion
         product: StableDiffusion
+      - package: ZIPFoundation
+        product: ZIPFoundation
       - sdk: CoreML.framework
       - sdk: CoreImage.framework
       - sdk: Metal.framework

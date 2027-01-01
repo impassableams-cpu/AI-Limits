@@ -1,11 +1,11 @@
-# AI Limits (`v0.13.3`)
+# AI Limits (`v0.13.5`)
 
 **Target:** Apple A15 Bionic (6 GB unified RAM • **4,096 MiB hard cap**)  
 **Stack:** Rust memory guard and inference profiles + Swift Core ML/SwiftUI + AVFoundation
 
 ## Local model setup
 
-AI Limits does not bundle model weights or generate procedural stand-ins. Import one compatible `.mlmodelc`, `.mlpackage`, or `.mlmodel` through the **Models** screen. Image and video generation also accept a converted Stable Diffusion resource folder containing `TextEncoder.mlmodelc`, `Unet.mlmodelc` (or `UnetChunk1.mlmodelc` and `UnetChunk2.mlmodelc`), `VAEDecoder.mlmodelc`, `vocab.json`, and `merges.txt`. Stable Diffusion generation uses the CPU and Neural Engine. A single discovered Stable Diffusion folder in `Documents/Models` is restored automatically at launch. Inference runs on-device; there are no cloud calls.
+AI Limits does not generate procedural stand-ins. Image and video generation need no user-imported model: on first setup, the app offers Apple's precompiled, 6-bit Stable Diffusion 1.5 archive, checks its size, asks the user to review/accept model terms, and downloads it into `Documents/Models`. The weights are not bundled in the IPA; the Swift pipeline uses Core ML internally. Text and audio studios still require an optional compatible all-in-one `.mlmodelc`, `.mlpackage`, or `.mlmodel` imported through the **Optional Model** button. A Stable Diffusion folder placed in `Documents/Models` is restored automatically at launch.
 
 An individual Core ML model must expose a required String prompt input. Stable Diffusion resource folders use Apple's pipeline/tokenizer adapter instead of the single-model String-input runner. Scalar inputs whose names identify token limits, temperature, steps, seed, width, height, frame count, duration, effort/quality, or frame rate are populated from the controls. Unsupported required inputs are reported rather than silently ignored. Speed profiles only affect inference when the model exposes corresponding effort inputs.
 
@@ -33,4 +33,4 @@ The iOS build uses Rust for the memory guard and inference profile configuration
 
 ## Install on iPhone (LiveContainer)
 
-Download [AI-Limits-0.13.3.ipa](https://raw.githubusercontent.com/impassableams-cpu/AI-Limits/main/releases/AI-Limits-0.13.3.ipa) and import it into **LiveContainer**. Tap **+ Insert CoreML** in any studio to choose a model. Errors and app launches are saved in `Documents/Logs/AI-Limits.log`; use **Export Log** to share the file.
+Download [AI-Limits-0.13.5.ipa](https://raw.githubusercontent.com/impassableams-cpu/AI-Limits/main/releases/AI-Limits-0.13.5.ipa) and import it into **LiveContainer**. In the Image or Video studio, use **Set Up Image & Video** once to download the default model. Errors and app launches are saved in `Documents/Logs/AI-Limits.log`; use **Export Log** to share the file.
