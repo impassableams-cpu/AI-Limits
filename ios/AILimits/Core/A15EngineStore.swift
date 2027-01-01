@@ -29,6 +29,7 @@ final class A15EngineStore: ObservableObject {
 
     var selectedComputeUnits: MLComputeUnits = .all
     private var activeMLModel: MLModel? = nil
+    private static let persistedModelNameKey = "activeCoreMLModelName"
 
     var documentsDirectory: URL {
         FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first!
@@ -49,6 +50,7 @@ final class A15EngineStore: ObservableObject {
         refreshStats()
         refreshThermalState()
         DiagnosticLogger.shared.recordAppLaunch()
+        restorePersistedModel()
     }
 
     func refreshStats() {
@@ -80,6 +82,39 @@ final class A15EngineStore: ObservableObject {
         }
     }
 
+    private func restorePersistedModel() {
+        if let modelName = UserDefaults.standard.string(forKey: Self.persistedModelNameKey) {
+            let savedModelURL = modelsDirectory.appendingPathComponent(modelName, isDirectory: true)
+            if FileManager.default.fileExists(atPath: savedModelURL.path) {
+                loadCoreMLModel(from: savedModelURL, displayName: modelName)
+                return
+            } else {
+                UserDefaults.standard.removeObject(forKey: Self.persistedModelNameKey)
+                lastStatus = "Previously loaded Core ML model \(modelName) was not found. Import it again."
+                DiagnosticLogger.shared.recordError(context: "Core ML restore", message: lastStatus)
+            }
+        }
+
+        let validExtensions = Set(["mlmodelc", "mlpackage", "mlmodel"])
+        let savedModels = (try? FileManager.default.contentsOfDirectory(
+            at: modelsDirectory,
+            includingPropertiesForKeys: nil,
+            options: [.skipsHiddenFiles]
+        ))?.filter { validExtensions.contains($0.pathExtension.lowercased()) } ?? []
+        let compiledModels = savedModels.filter { $0.pathExtension.lowercased() == "mlmodelc" }
+        let candidates = compiledModels.isEmpty ? savedModels : compiledModels
+
+        guard candidates.count == 1, let candidate = candidates.first else {
+            if candidates.count > 1 {
+                lastStatus = "Multiple saved Core ML models found. Import one model to select it."
+                DiagnosticLogger.shared.recordError(context: "Core ML restore", message: lastStatus)
+            }
+            return
+        }
+
+        loadCoreMLModel(from: candidate, displayName: candidate.lastPathComponent)
+    }
+
     func importCoreMLModel(at url: URL) {
         do {
             let needsAccess = url.startAccessingSecurityScopedResource()
@@ -87,33 +122,53 @@ final class A15EngineStore: ObservableObject {
                 if needsAccess { url.stopAccessingSecurityScopedResource() }
             }
 
+            let cleanURL = url.standardizedFileURL
             let fm = FileManager.default
-            guard fm.fileExists(atPath: url.path) else {
-                lastStatus = "File or folder not found: \(url.lastPathComponent)"
+            var isDirectory: ObjCBool = false
+            guard fm.fileExists(atPath: cleanURL.path, isDirectory: &isDirectory) else {
+                lastStatus = "File or folder not found: \(cleanURL.lastPathComponent)"
                 DiagnosticLogger.shared.recordError(context: "Model import", message: lastStatus)
                 return
             }
 
-            let ext = url.pathExtension.lowercased()
+            let ext = cleanURL.pathExtension.lowercased()
             let validExts = Set(["mlmodelc", "mlpackage", "mlmodel"])
-            if !validExts.contains(ext) {
-                lastStatus = "Unsupported item (.\(ext)). Import a single .mlmodelc, .mlpackage, or .mlmodel file."
+            let sourceURL: URL
+            if isDirectory.boolValue && !validExts.contains(ext) {
+                let components = Self.findCompiledComponents(inside: cleanURL)
+                guard !components.isEmpty else {
+                    lastStatus = "No Core ML model found inside \(cleanURL.lastPathComponent)."
+                    DiagnosticLogger.shared.recordError(context: "Model import", message: lastStatus)
+                    return
+                }
+                guard components.count == 1, let component = components.first else {
+                    let names = components.map(\.lastPathComponent).sorted().joined(separator: ", ")
+                    lastStatus = "Multiple Core ML models found inside \(cleanURL.lastPathComponent): \(names). Select one model."
+                    DiagnosticLogger.shared.recordError(context: "Model import", message: lastStatus)
+                    return
+                }
+                sourceURL = component
+            } else if validExts.contains(ext) {
+                sourceURL = cleanURL
+            } else {
+                let shownExt = ext.isEmpty ? cleanURL.lastPathComponent : ".\(ext)"
+                lastStatus = "Unsupported item (\(shownExt)). Import a single .mlmodelc, .mlpackage, or .mlmodel file."
                 DiagnosticLogger.shared.recordError(context: "Model import", message: lastStatus)
                 return
             }
 
-            let sizeMB = max(Self.directorySize(at: url) / (1024 * 1024), 1)
+            let sizeMB = max(Self.directorySize(at: sourceURL) / (1024 * 1024), 1)
             if sizeMB > hardCapMB {
-                lastStatus = "Rejected \(url.lastPathComponent): \(sizeMB) MB exceeds 4,096 MB A15 cap."
+                lastStatus = "Rejected \(sourceURL.lastPathComponent): \(sizeMB) MB exceeds 4,096 MB A15 cap."
                 DiagnosticLogger.shared.recordError(context: "Model import", message: lastStatus)
                 return
             }
 
-            let destination = modelsDirectory.appendingPathComponent(url.lastPathComponent)
+            let destination = modelsDirectory.appendingPathComponent(sourceURL.lastPathComponent)
             if fm.fileExists(atPath: destination.path) {
                 try fm.removeItem(at: destination)
             }
-            try fm.copyItem(at: url, to: destination)
+            try fm.copyItem(at: sourceURL, to: destination)
 
             loadCoreMLModel(from: destination, displayName: destination.lastPathComponent)
         } catch {
@@ -123,6 +178,7 @@ final class A15EngineStore: ObservableObject {
     }
 
     func loadCoreMLModel(from url: URL, displayName: String) {
+        UserDefaults.standard.removeObject(forKey: Self.persistedModelNameKey)
         ai_limits_release_modality(AI_MODALITY_TEXT)
         activeMLModel = nil
         loadedModelName = nil
@@ -172,6 +228,7 @@ final class A15EngineStore: ObservableObject {
             let model = try MLModel(contentsOf: compiledURL, configuration: config)
             activeMLModel = model
             loadedModelName = compiledURL.lastPathComponent
+            UserDefaults.standard.set(compiledURL.lastPathComponent, forKey: Self.persistedModelNameKey)
             activeModelSizeMB = modelSizeMB
             loadedModelInputs = model.modelDescription.inputDescriptionsByName.map {
                 "\($0.key) (\($0.value.type.rawValue)\($0.value.isOptional ? ", optional" : ""))"
@@ -386,6 +443,28 @@ final class A15EngineStore: ObservableObject {
             total += (try? fileURL.resourceValues(forKeys: [.fileSizeKey]).fileSize).map { UInt64($0) } ?? 0
         }
         return total
+    }
+
+    nonisolated private static func findCompiledComponents(inside folder: URL) -> [URL] {
+        let fm = FileManager.default
+        let validExtensions = Set(["mlmodelc", "mlpackage", "mlmodel"])
+        guard let enumerator = fm.enumerator(
+            at: folder,
+            includingPropertiesForKeys: [.isDirectoryKey],
+            options: [.skipsHiddenFiles]
+        ) else {
+            return []
+        }
+
+        var found: [URL] = []
+        for case let url as URL in enumerator {
+            let ext = url.pathExtension.lowercased()
+            if validExtensions.contains(ext) {
+                found.append(url)
+                enumerator.skipDescendants()
+            }
+        }
+        return found
     }
 
     private static func hasProfileInputs(_ model: MLModel) -> Bool {
