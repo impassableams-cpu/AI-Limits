@@ -2,7 +2,7 @@ import Foundation
 import CoreML
 import UIKit
 
-struct SavedCoreMLModel: Identifiable, Equatable {
+struct SavedCoreMLModel: Identifiable, Equatable, Sendable {
     let id: String
     let name: String
     let url: URL
@@ -19,12 +19,13 @@ final class A15EngineStore: ObservableObject {
     @Published var availableOSMemoryMB: UInt64 = 0
     @Published var computeUnitLabel: String = "A15 All (CPU + GPU + NE)"
     @Published var savedModels: [SavedCoreMLModel] = []
+    @Published var isRefreshingModels = false
     @Published var loadedModelName: String? = nil
     @Published var activeModelSizeMB: UInt64 = 0
     @Published var loadedModelInputs: [String] = []
     @Published var loadedModelOutputs: [String] = []
     @Published var profileControlsAvailable = false
-    @Published var lastStatus: String = "AI Limits v0.10 • Import a local Core ML model"
+    @Published var lastStatus: String = "AI Limits v0.1.1 • Import a local Core ML model"
     @Published var isGenerating: Bool = false
     @Published var selectedProfileIndex: Int = UserDefaults.standard.object(forKey: "generationProfile") == nil
         ? 2
@@ -37,6 +38,7 @@ final class A15EngineStore: ObservableObject {
 
     var selectedComputeUnits: MLComputeUnits = .all
     private var activeMLModel: MLModel? = nil
+    private var modelRefreshTask: Task<[SavedCoreMLModel], Never>?
 
     var documentsDirectory: URL {
         FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first!
@@ -100,40 +102,22 @@ final class A15EngineStore: ObservableObject {
     // MARK: - Persistent Core ML Model Discovery
 
     func refreshSavedModels() {
-        let fm = FileManager.default
-        let validExts = Set(["mlmodelc", "mlpackage", "mlmodel"])
-        var discovered: [SavedCoreMLModel] = []
-        var seenPaths = Set<String>()
+        guard modelRefreshTask == nil else { return }
 
+        isRefreshingModels = true
         let roots = [modelsDirectory, documentsDirectory]
-        for root in roots {
-            guard let items = try? fm.contentsOfDirectory(
-                at: root,
-                includingPropertiesForKeys: [.isDirectoryKey, .fileSizeKey],
-                options: [.skipsHiddenFiles]
-            ) else { continue }
-
-            for url in items {
-                let path = url.standardizedFileURL.path
-                if seenPaths.contains(path) || url.lastPathComponent == "Models" {
-                    continue
-                }
-                let ext = url.pathExtension.lowercased()
-                if validExts.contains(ext) {
-                    let bytes = Self.directorySize(at: url)
-                    let mb = max(bytes / (1024 * 1024), 1)
-                    discovered.append(SavedCoreMLModel(
-                        id: path,
-                        name: url.lastPathComponent,
-                        url: url,
-                        sizeMB: mb
-                    ))
-                    seenPaths.insert(path)
-                }
-            }
+        let task = Task.detached(priority: .utility) {
+            Self.discoverSavedModels(in: roots)
         }
+        modelRefreshTask = task
 
-        savedModels = discovered.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+        Task { @MainActor [weak self] in
+            let discovered = await task.value
+            guard let self else { return }
+            self.savedModels = discovered
+            self.isRefreshingModels = false
+            self.modelRefreshTask = nil
+        }
     }
 
     func importCoreMLModel(at url: URL) {
@@ -457,6 +441,44 @@ final class A15EngineStore: ObservableObject {
             total += (try? fileURL.resourceValues(forKeys: [.fileSizeKey]).fileSize).map { UInt64($0) } ?? 0
         }
         return total
+    }
+
+    nonisolated private static func discoverSavedModels(in roots: [URL]) -> [SavedCoreMLModel] {
+        let fm = FileManager.default
+        let validExtensions = Set(["mlmodelc", "mlpackage", "mlmodel"])
+        var discovered: [SavedCoreMLModel] = []
+        var seenPaths = Set<String>()
+
+        for root in roots {
+            guard let items = try? fm.contentsOfDirectory(
+                at: root,
+                includingPropertiesForKeys: [.isDirectoryKey, .fileSizeKey],
+                options: [.skipsHiddenFiles]
+            ) else { continue }
+
+            for url in items {
+                let path = url.standardizedFileURL.path
+                let fileExtension = url.pathExtension.lowercased()
+                guard !seenPaths.contains(path),
+                      url.lastPathComponent != "Models",
+                      validExtensions.contains(fileExtension) else {
+                    continue
+                }
+
+                let sizeMB = max(directorySize(at: url) / (1024 * 1024), 1)
+                discovered.append(SavedCoreMLModel(
+                    id: path,
+                    name: url.lastPathComponent,
+                    url: url,
+                    sizeMB: sizeMB
+                ))
+                seenPaths.insert(path)
+            }
+        }
+
+        return discovered.sorted {
+            $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending
+        }
     }
 
     private static func hasProfileInputs(_ model: MLModel) -> Bool {

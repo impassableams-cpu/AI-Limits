@@ -74,7 +74,11 @@ struct CoreMLModelsSheet: View {
                 }
 
                 Section("Saved Models (\(engine.savedModels.count))") {
-                    if engine.savedModels.isEmpty {
+                    if engine.isRefreshingModels {
+                        Label("Scanning local models...", systemImage: "ellipsis")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    } else if engine.savedModels.isEmpty {
                         Text("No Core ML models found. Tap Import above to select a model from Files.")
                             .font(.caption)
                             .foregroundStyle(.secondary)
