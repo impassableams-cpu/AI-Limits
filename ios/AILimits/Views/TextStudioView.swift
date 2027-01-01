@@ -5,7 +5,6 @@ struct TextStudioView: View {
     @State private var prompt: String = ""
     @State private var output: String = ""
     @State private var conversation: [String] = []
-    @State private var showModels = false
     @FocusState private var isPromptFocused: Bool
 
     var body: some View {
@@ -74,17 +73,6 @@ struct TextStudioView: View {
                                 .accessibilityLabel("Clear conversation")
                                 .disabled(engine.isGenerating)
 
-                                Button {
-                                    isPromptFocused = false
-                                    hideKeyboard()
-                                    showModels = true
-                                } label: {
-                                    Image(systemName: "cpu")
-                                        .font(.subheadline.weight(.semibold))
-                                        .padding(12)
-                                }
-                                .liquidGlass(in: Circle(), interactive: true)
-                                .accessibilityLabel("Manage Core ML Models")
                             }
                         }
                         .padding(16)
@@ -120,11 +108,7 @@ struct TextStudioView: View {
             .navigationTitle("Text")
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
-                    Button {
-                        showModels = true
-                    } label: {
-                        Label("Models", systemImage: "cpu")
-                    }
+                    CoreMLImportButton()
                 }
                 ToolbarItemGroup(placement: .keyboard) {
                     Spacer()
@@ -134,9 +118,6 @@ struct TextStudioView: View {
                     }
                     .fontWeight(.semibold)
                 }
-            }
-            .sheet(isPresented: $showModels) {
-                CoreMLModelsSheet()
             }
         }
     }
@@ -155,10 +136,6 @@ struct TextStudioView: View {
             Text(engine.loadedModelName ?? "Import a compatible all-in-one local Core ML model")
                 .font(.caption)
                 .foregroundStyle(.white.opacity(0.85))
-            Button("Open Core ML Model Manager (\(engine.savedModels.count) saved)") {
-                showModels = true
-            }
-            .font(.caption.weight(.semibold))
             Text(engine.lastStatus)
                 .font(.caption2)
                 .foregroundStyle(engine.lastStatus.localizedCaseInsensitiveContains("failed")

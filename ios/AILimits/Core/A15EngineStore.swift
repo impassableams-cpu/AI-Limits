@@ -2,14 +2,7 @@ import Foundation
 import CoreML
 import UIKit
 
-struct SavedCoreMLModel: Identifiable, Equatable, Sendable {
-    let id: String
-    let name: String
-    let url: URL
-    let sizeMB: UInt64
-}
-
-/// Hardware profile, strict 4,096 MiB RAM guard, and local Core ML model manager.
+/// Hardware profile, strict 4,096 MiB RAM guard, and local Core ML inference engine.
 @MainActor
 final class A15EngineStore: ObservableObject {
     @Published var reservedMB: UInt64 = 0
@@ -18,14 +11,12 @@ final class A15EngineStore: ObservableObject {
     @Published var evictionCount: UInt32 = 0
     @Published var availableOSMemoryMB: UInt64 = 0
     @Published var computeUnitLabel: String = "A15 All (CPU + GPU + NE)"
-    @Published var savedModels: [SavedCoreMLModel] = []
-    @Published var isRefreshingModels = false
     @Published var loadedModelName: String? = nil
     @Published var activeModelSizeMB: UInt64 = 0
     @Published var loadedModelInputs: [String] = []
     @Published var loadedModelOutputs: [String] = []
     @Published var profileControlsAvailable = false
-    @Published var lastStatus: String = "AI Limits v0.1.1 • Import a local Core ML model"
+    @Published var lastStatus: String = "AI Limits v0.1.2 • Import a local Core ML model"
     @Published var isGenerating: Bool = false
     @Published var selectedProfileIndex: Int = UserDefaults.standard.object(forKey: "generationProfile") == nil
         ? 2
@@ -38,7 +29,6 @@ final class A15EngineStore: ObservableObject {
 
     var selectedComputeUnits: MLComputeUnits = .all
     private var activeMLModel: MLModel? = nil
-    private var modelRefreshTask: Task<[SavedCoreMLModel], Never>?
 
     var documentsDirectory: URL {
         FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first!
@@ -57,7 +47,6 @@ final class A15EngineStore: ObservableObject {
         _ = ai_limits_init(max(physicalMB, 4_096))
         deviceRAMMB = physicalMB > 0 ? physicalMB : 6_144
         refreshStats()
-        refreshSavedModels()
         refreshThermalState()
     }
 
@@ -87,36 +76,6 @@ final class A15EngineStore: ObservableObject {
         case .serious: thermalStateLabel = "Serious"
         case .critical: thermalStateLabel = "Critical"
         @unknown default: thermalStateLabel = "Unknown"
-        }
-    }
-
-    func setComputeUnits(_ units: MLComputeUnits, label: String) {
-        selectedComputeUnits = units
-        computeUnitLabel = label
-        lastStatus = "Core ML compute units: \(label)"
-        if let name = loadedModelName, let saved = savedModels.first(where: { $0.name == name }) {
-            loadCoreMLModel(from: saved.url, displayName: saved.name)
-        }
-    }
-
-    // MARK: - Persistent Core ML Model Discovery
-
-    func refreshSavedModels() {
-        guard modelRefreshTask == nil else { return }
-
-        isRefreshingModels = true
-        let roots = [modelsDirectory, documentsDirectory]
-        let task = Task.detached(priority: .utility) {
-            Self.discoverSavedModels(in: roots)
-        }
-        modelRefreshTask = task
-
-        Task { @MainActor [weak self] in
-            let discovered = await task.value
-            guard let self else { return }
-            self.savedModels = discovered
-            self.isRefreshingModels = false
-            self.modelRefreshTask = nil
         }
     }
 
@@ -152,7 +111,6 @@ final class A15EngineStore: ObservableObject {
             }
             try fm.copyItem(at: url, to: destination)
 
-            refreshSavedModels()
             loadCoreMLModel(from: destination, displayName: destination.lastPathComponent)
         } catch {
             lastStatus = "Import failed: \(error.localizedDescription)"
@@ -193,7 +151,6 @@ final class A15EngineStore: ObservableObject {
                 }
                 try fm.copyItem(at: tempCompiled, to: savedCompiled)
                 compiledURL = savedCompiled
-                refreshSavedModels()
             } else {
                 compiledURL = url
             }
@@ -228,31 +185,6 @@ final class A15EngineStore: ObservableObject {
             ai_limits_release_modality(AI_MODALITY_TEXT)
             lastStatus = "Core ML load error: \(error.localizedDescription)"
             refreshStats()
-        }
-    }
-
-    func unloadModel() {
-        ai_limits_release_modality(AI_MODALITY_TEXT)
-        activeMLModel = nil
-        loadedModelName = nil
-        loadedModelInputs = []
-        loadedModelOutputs = []
-        profileControlsAvailable = false
-        activeModelSizeMB = 0
-        lastStatus = "No active model • Import a compatible local Core ML model"
-        refreshStats()
-    }
-
-    func deleteModel(_ model: SavedCoreMLModel) {
-        if loadedModelName == model.name {
-            unloadModel()
-        }
-        do {
-            try FileManager.default.removeItem(at: model.url)
-            refreshSavedModels()
-            lastStatus = "Deleted \(model.name)"
-        } catch {
-            lastStatus = "Delete failed: \(error.localizedDescription)"
         }
     }
 
@@ -441,44 +373,6 @@ final class A15EngineStore: ObservableObject {
             total += (try? fileURL.resourceValues(forKeys: [.fileSizeKey]).fileSize).map { UInt64($0) } ?? 0
         }
         return total
-    }
-
-    nonisolated private static func discoverSavedModels(in roots: [URL]) -> [SavedCoreMLModel] {
-        let fm = FileManager.default
-        let validExtensions = Set(["mlmodelc", "mlpackage", "mlmodel"])
-        var discovered: [SavedCoreMLModel] = []
-        var seenPaths = Set<String>()
-
-        for root in roots {
-            guard let items = try? fm.contentsOfDirectory(
-                at: root,
-                includingPropertiesForKeys: [.isDirectoryKey, .fileSizeKey],
-                options: [.skipsHiddenFiles]
-            ) else { continue }
-
-            for url in items {
-                let path = url.standardizedFileURL.path
-                let fileExtension = url.pathExtension.lowercased()
-                guard !seenPaths.contains(path),
-                      url.lastPathComponent != "Models",
-                      validExtensions.contains(fileExtension) else {
-                    continue
-                }
-
-                let sizeMB = max(directorySize(at: url) / (1024 * 1024), 1)
-                discovered.append(SavedCoreMLModel(
-                    id: path,
-                    name: url.lastPathComponent,
-                    url: url,
-                    sizeMB: sizeMB
-                ))
-                seenPaths.insert(path)
-            }
-        }
-
-        return discovered.sorted {
-            $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending
-        }
     }
 
     private static func hasProfileInputs(_ model: MLModel) -> Bool {

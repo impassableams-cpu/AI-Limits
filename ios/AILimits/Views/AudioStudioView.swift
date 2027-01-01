@@ -22,7 +22,6 @@ struct AudioStudioView: View {
     @State private var audioPlayer: AVAudioPlayer? = nil
     @State private var playbackDelegate: AudioPlaybackDelegate? = nil
     @State private var isPlaying: Bool = false
-    @State private var showModels = false
     @FocusState private var isPromptFocused: Bool
 
     var body: some View {
@@ -141,11 +140,7 @@ struct AudioStudioView: View {
             .navigationTitle("Audio")
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
-                    Button {
-                        showModels = true
-                    } label: {
-                        Label("Models", systemImage: "cpu")
-                    }
+                    CoreMLImportButton()
                 }
                 ToolbarItemGroup(placement: .keyboard) {
                     Spacer()
@@ -155,9 +150,6 @@ struct AudioStudioView: View {
                     }
                     .fontWeight(.semibold)
                 }
-            }
-            .sheet(isPresented: $showModels) {
-                CoreMLModelsSheet()
             }
             .onDisappear {
                 stopPlayback()

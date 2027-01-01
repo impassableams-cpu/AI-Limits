@@ -5,7 +5,6 @@ struct ImageStudioView: View {
     @State private var prompt: String = "Will Smith eating spaghetti"
     @State private var dimension: Int = 512
     @State private var generatedImage: UIImage? = nil
-    @State private var showModels = false
     @FocusState private var isPromptFocused: Bool
 
     private let allowedDims = [384, 512, 768, 1024]
@@ -109,11 +108,7 @@ struct ImageStudioView: View {
             .navigationTitle("Image")
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
-                    Button {
-                        showModels = true
-                    } label: {
-                        Label("Models", systemImage: "cpu")
-                    }
+                    CoreMLImportButton()
                 }
                 ToolbarItemGroup(placement: .keyboard) {
                     Spacer()
@@ -123,9 +118,6 @@ struct ImageStudioView: View {
                     }
                     .fontWeight(.semibold)
                 }
-            }
-            .sheet(isPresented: $showModels) {
-                CoreMLModelsSheet()
             }
         }
     }

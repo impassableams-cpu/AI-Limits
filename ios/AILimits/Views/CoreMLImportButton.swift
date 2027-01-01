@@ -1,0 +1,31 @@
+import SwiftUI
+import UniformTypeIdentifiers
+
+struct CoreMLImportButton: View {
+    @EnvironmentObject private var engine: A15EngineStore
+    @State private var isImporterPresented = false
+
+    var body: some View {
+        Button {
+            isImporterPresented = true
+        } label: {
+            Label("Insert CoreML", systemImage: "plus")
+        }
+        .fileImporter(
+            isPresented: $isImporterPresented,
+            allowedContentTypes: [.folder, .data, .item],
+            allowsMultipleSelection: false
+        ) { result in
+            switch result {
+            case .success(let urls):
+                if let url = urls.first {
+                    engine.importCoreMLModel(at: url)
+                }
+            case .failure(let error):
+                if (error as? CocoaError)?.code != .userCancelled {
+                    engine.lastStatus = "Core ML picker failed: \(error.localizedDescription)"
+                }
+            }
+        }
+    }
+}

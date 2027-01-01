@@ -67,28 +67,28 @@ jobs:
           mkdir -p dist/Payload
           cp -R "ios/build/Build/Products/Release-iphoneos/AI Limits.app" dist/Payload/
           cd dist
-          zip -qry "AI-Limits-0.1.1.ipa" Payload
-          ls -lh "AI-Limits-0.1.1.ipa"
+          zip -qry "AI-Limits-0.1.2.ipa" Payload
+          ls -lh "AI-Limits-0.1.2.ipa"
 
       - name: Upload IPA workflow artifact
         uses: actions/upload-artifact@v4
         with:
-          name: AI-Limits-0.1.1-ipa
-          path: dist/AI-Limits-0.1.1.ipa
+          name: AI-Limits-0.1.2-ipa
+          path: dist/AI-Limits-0.1.2.ipa
 
-      - name: Publish GitHub Release v0.1.1
+      - name: Publish GitHub Release v0.1.2
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v0.1.1
-          name: "AI Limits v0.1.1"
+          tag_name: v0.1.2
+          name: "AI Limits v0.1.2"
           draft: false
           prerelease: false
           generate_release_notes: true
           overwrite_files: true
           body: |
-            ## AI Limits v0.1.1
+            ## AI Limits v0.1.2
 
-            - **Settings no longer block the interface**: Core ML model discovery and package-size scanning run in the background.
+            - **Direct Core ML import**: The old settings/model-manager sheet is removed; **+ Insert CoreML** opens the Files picker directly without scanning saved models.
             - **Local Core ML inference**: Import a single all-in-one model from Files; model weights are not bundled and no cloud service is used.
             - **Text, image, video, and audio**: Runs only output formats supported by the loaded model and reports incompatible model schemas instead of generating procedural previews.
             - **Inference profiles**: Low, Medium, High, and Ultra set effort inputs when the model exposes them; generation duration is measured.
@@ -96,7 +96,7 @@ jobs:
             - **Liquid Glass preserved**: Existing studio look and tab behavior remain.
 
             ### Install in LiveContainer
-            1. Download `AI-Limits-0.1.1.ipa` below.
-            2. Open **LiveContainer** → tap **+** → select `AI-Limits-0.1.1.ipa`.
-            3. Import your Core ML model through the app's **Models** screen.
-          files: dist/AI-Limits-0.1.1.ipa
+            1. Download `AI-Limits-0.1.2.ipa` below.
+            2. Open **LiveContainer** → tap **+** → select `AI-Limits-0.1.2.ipa`.
+            3. Use **+ Insert CoreML** in any studio to select a local model.
+          files: dist/AI-Limits-0.1.2.ipa

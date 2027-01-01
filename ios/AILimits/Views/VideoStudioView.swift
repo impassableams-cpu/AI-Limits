@@ -9,7 +9,6 @@ struct VideoStudioView: View {
     @State private var dimension: Int = 384
     @State private var videoURL: URL? = nil
     @State private var player: AVPlayer? = nil
-    @State private var showModels = false
     @FocusState private var isPromptFocused: Bool
 
     private let allowedDims = [256, 384, 512]
@@ -127,11 +126,7 @@ struct VideoStudioView: View {
             .navigationTitle("Video")
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
-                    Button {
-                        showModels = true
-                    } label: {
-                        Label("Models", systemImage: "cpu")
-                    }
+                    CoreMLImportButton()
                 }
                 ToolbarItemGroup(placement: .keyboard) {
                     Spacer()
@@ -141,9 +136,6 @@ struct VideoStudioView: View {
                     }
                     .fontWeight(.semibold)
                 }
-            }
-            .sheet(isPresented: $showModels) {
-                CoreMLModelsSheet()
             }
         }
     }
