@@ -1,0 +1,21 @@
+[package]
+name = "ai_limits_core"
+version = "0.0.1"
+edition = "2021"
+authors = ["Hotfix"]
+description = "A15 Bionic optimized local generative AI core engine (Text, Image, Video, Audio) with strict 4 GB RAM cap."
+
+[lib]
+name = "ai_limits_core"
+crate-type = ["staticlib", "rlib"]
+
+[[bin]]
+name = "ai-limits-cli"
+path = "src/main.rs"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+strip = "symbols"
+panic = "abort"

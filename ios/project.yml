@@ -1,0 +1,53 @@
+name: AILimits
+options:
+  bundleIdPrefix: com.hotfix
+  deploymentTarget:
+    iOS: "18.0"
+  xcodeVersion: "26.0"
+
+settings:
+  base:
+    MARKETING_VERSION: "0.0.1"
+    CURRENT_PROJECT_VERSION: "1"
+    SWIFT_VERSION: "5.10"
+    TARGETED_DEVICE_FAMILY: "1"
+    CODE_SIGNING_ALLOWED: NO
+    CODE_SIGNING_REQUIRED: NO
+    CODE_SIGN_IDENTITY: ""
+
+targets:
+  AILimits:
+    type: application
+    platform: iOS
+    sources:
+      - path: AILimits
+        excludes:
+          - "Info.plist"
+    settings:
+      base:
+        PRODUCT_NAME: "AI Limits"
+        PRODUCT_BUNDLE_IDENTIFIER: com.hotfix.ailimits
+        INFOPLIST_FILE: AILimits/Info.plist
+        SWIFT_OBJC_BRIDGING_HEADER: AILimits/AILimits-Bridging-Header.h
+        LIBRARY_SEARCH_PATHS:
+          - "$(inherited)"
+          - "$(PROJECT_DIR)/../rust-core/target/aarch64-apple-ios/release"
+        HEADER_SEARCH_PATHS:
+          - "$(inherited)"
+          - "$(PROJECT_DIR)/../rust-core/include"
+        OTHER_LDFLAGS:
+          - "$(inherited)"
+          - "-lai_limits_core"
+        LD_RUNPATH_SEARCH_PATHS:
+          - "$(inherited)"
+          - "@executable_path/Frameworks"
+        ENABLE_USER_SCRIPT_SANDBOXING: NO
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+    dependencies:
+      - sdk: CoreML.framework
+      - sdk: Metal.framework
+      - sdk: Accelerate.framework
+      - sdk: AVFoundation.framework
+      - sdk: AVKit.framework
+      - sdk: CoreVideo.framework
+      - sdk: UniformTypeIdentifiers.framework

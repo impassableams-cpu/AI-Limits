@@ -1,0 +1,105 @@
+name: Build & Release iOS IPA (A15 Bionic)
+
+on:
+  push:
+    branches: ["main"]
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-ipa:
+    name: Build Rust Core + Liquid Glass IPA
+    runs-on: macos-26
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Show Xcode & iOS SDK versions
+        run: |
+          xcodebuild -version
+          xcodebuild -showsdks | grep iphoneos || true
+
+      - name: Install Rust iOS target (aarch64-apple-ios)
+        run: |
+          if ! command -v rustup >/dev/null 2>&1; then
+            curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --default-toolchain stable
+            echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+          fi
+          export PATH="$HOME/.cargo/bin:$PATH"
+          rustup target add aarch64-apple-ios
+
+      - name: Build Rust Core staticlib for A15 Bionic (arm64 iOS)
+        working-directory: rust-core
+        run: |
+          export PATH="$HOME/.cargo/bin:$PATH"
+          cargo test --release
+          RUSTFLAGS="-C target-cpu=apple-a15" cargo build --release --target aarch64-apple-ios
+          ls -lh target/aarch64-apple-ios/release/libai_limits_core.a
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Generate Xcode project
+        working-directory: ios
+        run: xcodegen generate
+
+      - name: Build unsigned Release .app (iOS 26 Liquid Glass SDK)
+        working-directory: ios
+        run: |
+          xcodebuild \
+            -project AILimits.xcodeproj \
+            -scheme AILimits \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination "generic/platform=iOS" \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            ONLY_ACTIVE_ARCH=NO \
+            ARCHS=arm64 \
+            build
+
+      - name: Package LiveContainer-ready IPA
+        run: |
+          mkdir -p dist/Payload
+          cp -R "ios/build/Build/Products/Release-iphoneos/AI Limits.app" dist/Payload/
+          # Ad-hoc sign binary inside Payload if ldid or codesign is present for cleaner LiveContainer loading
+          cd dist
+          zip -qry "AI-Limits-0.0.1.ipa" Payload
+          ls -lh "AI-Limits-0.0.1.ipa"
+
+      - name: Upload IPA workflow artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: AI-Limits-0.0.1-ipa
+          path: dist/AI-Limits-0.0.1.ipa
+
+      - name: Publish GitHub Release v0.0.1
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v0.0.1
+          name: "AI Limits v0.0.1 — Hotfix"
+          draft: false
+          prerelease: false
+          generate_release_notes: true
+          body: |
+            ## AI Limits v0.0.1 (Developer: Hotfix)
+
+            Locally hosted multimodal generative AI (**Text**, **Image**, **Video**, **Audio**) built in **Rust** + **SwiftUI (iOS 26 Liquid Glass)** + **Core ML**, optimized for **Apple A15 Bionic (6 GB unified RAM, strict 4,096 MiB ceiling)**.
+
+            ### Highlights
+            - **Native Apple Liquid Glass floating bottom bar** (`TabView` with `Text`, `Image`, `Video`, `Audio`, `.tabBarMinimizeBehavior(.onScrollDown)`, and live `.tabViewBottomAccessory` RAM pill)
+            - **Fast Rust Core Engine** compiled with `target-cpu=apple-a15` & thin LTO (`libai_limits_core.a`)
+            - **Strict 4 GB RAM Guard** with automatic LRU eviction across modalities (leaves 2 GB headroom for iOS / LiveContainer)
+            - **Core ML Ready**: import compiled `.mlmodelc` / `.mlpackage` models directly from Files app with A15 compute unit switching (`CPU + GPU + Neural Engine`)
+            - **Local Preview Synthesis**: instant offline text, RGBA image (≤512×512), MP4 video (≤384×384, ≤24 frames), and 24 kHz PCM WAV audio
+
+            ### Install in LiveContainer
+            1. Download `AI-Limits-0.0.1.ipa` below.
+            2. Open **LiveContainer** on your iPhone → tap **+** → select `AI-Limits-0.0.1.ipa`.
+            3. Launch **AI Limits** and switch between **Text**, **Image**, **Video**, and **Audio** in the floating bottom bar.
+          files: dist/AI-Limits-0.0.1.ipa
