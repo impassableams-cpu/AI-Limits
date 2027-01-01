@@ -33,4 +33,4 @@ The iOS build uses Rust for the memory guard and inference profile configuration
 
 ## Install on iPhone (LiveContainer)
 
-Download `AI-Limits-0.13.3.ipa` from the **v0.13.3** GitHub Release and import it into **LiveContainer**. Tap **+ Insert CoreML** in any studio to choose a model. Errors and app launches are saved in `Documents/Logs/AI-Limits.log`; use **Export Log** to share the file.
+Download [AI-Limits-0.13.3.ipa](https://raw.githubusercontent.com/impassableams-cpu/AI-Limits/main/releases/AI-Limits-0.13.3.ipa) and import it into **LiveContainer**. Tap **+ Insert CoreML** in any studio to choose a model. Errors and app launches are saved in `Documents/Logs/AI-Limits.log`; use **Export Log** to share the file.
