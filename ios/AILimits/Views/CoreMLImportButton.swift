@@ -24,6 +24,7 @@ struct CoreMLImportButton: View {
             case .failure(let error):
                 if (error as? CocoaError)?.code != .userCancelled {
                     engine.lastStatus = "Core ML picker failed: \(error.localizedDescription)"
+                    DiagnosticLogger.shared.recordError(context: "Core ML picker", error: error)
                 }
             }
         }

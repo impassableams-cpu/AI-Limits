@@ -107,8 +107,9 @@ struct ImageStudioView: View {
             }
             .navigationTitle("Image")
             .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
+                ToolbarItemGroup(placement: .topBarTrailing) {
                     CoreMLImportButton()
+                    DiagnosticLogExportButton()
                 }
                 ToolbarItemGroup(placement: .keyboard) {
                     Spacer()

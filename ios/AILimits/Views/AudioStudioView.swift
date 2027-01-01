@@ -139,8 +139,9 @@ struct AudioStudioView: View {
             }
             .navigationTitle("Audio")
             .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
+                ToolbarItemGroup(placement: .topBarTrailing) {
                     CoreMLImportButton()
+                    DiagnosticLogExportButton()
                 }
                 ToolbarItemGroup(placement: .keyboard) {
                     Spacer()
@@ -174,6 +175,7 @@ struct AudioStudioView: View {
             isPlaying = true
         } catch {
             isPlaying = false
+            DiagnosticLogger.shared.recordError(context: "Audio playback", error: error)
         }
     }
 

@@ -125,8 +125,9 @@ struct VideoStudioView: View {
             }
             .navigationTitle("Video")
             .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
+                ToolbarItemGroup(placement: .topBarTrailing) {
                     CoreMLImportButton()
+                    DiagnosticLogExportButton()
                 }
                 ToolbarItemGroup(placement: .keyboard) {
                     Spacer()

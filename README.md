@@ -1,4 +1,4 @@
-# AI Limits (`v0.1.2`)
+# AI Limits (`v0.12.1`)
 
 **Target:** Apple A15 Bionic (6 GB unified RAM • **4,096 MiB hard cap**)  
 **Stack:** Rust memory guard and inference profiles + Swift Core ML/SwiftUI + AVFoundation
@@ -33,4 +33,4 @@ The iOS build uses Rust for the memory guard and inference profile configuration
 
 ## Install on iPhone (LiveContainer)
 
-Download `AI-Limits-0.1.2.ipa` from the **v0.1.2** GitHub Release and import it into **LiveContainer**. Tap **+ Insert CoreML** in any studio to choose a model.
+Download `AI-Limits-0.12.1.ipa` from the **v0.12.1** GitHub Release and import it into **LiveContainer**. Tap **+ Insert CoreML** in any studio to choose a model. Errors and app launches are saved in `Documents/Logs/AI-Limits.log`; use **Export Log** to share the file.

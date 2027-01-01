@@ -16,7 +16,7 @@ final class A15EngineStore: ObservableObject {
     @Published var loadedModelInputs: [String] = []
     @Published var loadedModelOutputs: [String] = []
     @Published var profileControlsAvailable = false
-    @Published var lastStatus: String = "AI Limits v0.1.2 • Import a local Core ML model"
+    @Published var lastStatus: String = "AI Limits v0.12.1 • Import a local Core ML model"
     @Published var isGenerating: Bool = false
     @Published var selectedProfileIndex: Int = UserDefaults.standard.object(forKey: "generationProfile") == nil
         ? 2
@@ -48,6 +48,7 @@ final class A15EngineStore: ObservableObject {
         deviceRAMMB = physicalMB > 0 ? physicalMB : 6_144
         refreshStats()
         refreshThermalState()
+        DiagnosticLogger.shared.recordAppLaunch()
     }
 
     func refreshStats() {
@@ -89,6 +90,7 @@ final class A15EngineStore: ObservableObject {
             let fm = FileManager.default
             guard fm.fileExists(atPath: url.path) else {
                 lastStatus = "File or folder not found: \(url.lastPathComponent)"
+                DiagnosticLogger.shared.recordError(context: "Model import", message: lastStatus)
                 return
             }
 
@@ -96,12 +98,14 @@ final class A15EngineStore: ObservableObject {
             let validExts = Set(["mlmodelc", "mlpackage", "mlmodel"])
             if !validExts.contains(ext) {
                 lastStatus = "Unsupported item (.\(ext)). Import a single .mlmodelc, .mlpackage, or .mlmodel file."
+                DiagnosticLogger.shared.recordError(context: "Model import", message: lastStatus)
                 return
             }
 
             let sizeMB = max(Self.directorySize(at: url) / (1024 * 1024), 1)
             if sizeMB > hardCapMB {
                 lastStatus = "Rejected \(url.lastPathComponent): \(sizeMB) MB exceeds 4,096 MB A15 cap."
+                DiagnosticLogger.shared.recordError(context: "Model import", message: lastStatus)
                 return
             }
 
@@ -114,6 +118,7 @@ final class A15EngineStore: ObservableObject {
             loadCoreMLModel(from: destination, displayName: destination.lastPathComponent)
         } catch {
             lastStatus = "Import failed: \(error.localizedDescription)"
+            DiagnosticLogger.shared.recordError(context: "Model import", error: error)
         }
     }
 
@@ -130,6 +135,7 @@ final class A15EngineStore: ObservableObject {
         let validExts = Set(["mlmodelc", "mlpackage", "mlmodel"])
         guard validExts.contains(ext) else {
             lastStatus = "Unsupported model item: import a single .mlmodelc, .mlpackage, or .mlmodel file."
+            DiagnosticLogger.shared.recordError(context: "Core ML load", message: lastStatus)
             return
         }
         let fm = FileManager.default
@@ -159,6 +165,7 @@ final class A15EngineStore: ObservableObject {
             guard modelSizeMB <= hardCapMB,
                   ai_limits_reserve_modality(AI_MODALITY_TEXT, modelSizeMB) else {
                 lastStatus = "Rejected \(displayName): estimated model size exceeds the A15 memory guard."
+                DiagnosticLogger.shared.recordError(context: "Core ML load", message: lastStatus)
                 refreshStats()
                 return
             }
@@ -184,6 +191,7 @@ final class A15EngineStore: ObservableObject {
         } catch {
             ai_limits_release_modality(AI_MODALITY_TEXT)
             lastStatus = "Core ML load error: \(error.localizedDescription)"
+            DiagnosticLogger.shared.recordError(context: "Core ML load", error: error)
             refreshStats()
         }
     }
@@ -285,11 +293,14 @@ final class A15EngineStore: ObservableObject {
         guard !isGenerating else {
             let error = LocalInferenceError.invalidOutput("Another generation is already running.")
             lastStatus = error.localizedDescription
+            DiagnosticLogger.shared.recordError(context: "\(task.rawValue) generation", error: error)
             throw error
         }
         guard activeMLModel != nil else {
-            lastStatus = LocalInferenceError.modelNotLoaded.localizedDescription
-            throw LocalInferenceError.modelNotLoaded
+            let error = LocalInferenceError.modelNotLoaded
+            lastStatus = error.localizedDescription
+            DiagnosticLogger.shared.recordError(context: "\(task.rawValue) generation", error: error)
+            throw error
         }
         let taskBudgetMB: UInt64
         switch task {
@@ -302,6 +313,7 @@ final class A15EngineStore: ObservableObject {
         guard ai_limits_reserve_modality(AI_MODALITY_TEXT, requestedBudgetMB) else {
             let error = LocalInferenceError.invalidOutput("Estimated model and inference budget exceeds the 4,096 MiB guard.")
             lastStatus = error.localizedDescription
+            DiagnosticLogger.shared.recordError(context: "\(task.rawValue) generation", error: error)
             refreshStats()
             throw error
         }
@@ -324,6 +336,7 @@ final class A15EngineStore: ObservableObject {
         } catch {
             lastGenerationSeconds = Double(DispatchTime.now().uptimeNanoseconds - startedAt) / 1_000_000_000
             lastStatus = "\(task.rawValue.capitalized) failed • \(error.localizedDescription)"
+            DiagnosticLogger.shared.recordError(context: "\(task.rawValue) generation", error: error)
             throw error
         }
     }

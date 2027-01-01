@@ -4,7 +4,7 @@ use ai_limits_core::{
 };
 
 fn main() {
-    println!("AI Limits v0.1.2");
+    println!("AI Limits v0.12.1");
     println!("Target: Apple A15 Bionic (6 GB unified RAM | 4,096 MiB hard cap)");
 
     let profile = GenerationProfile::HIGH;

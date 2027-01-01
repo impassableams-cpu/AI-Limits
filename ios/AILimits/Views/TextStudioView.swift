@@ -107,8 +107,9 @@ struct TextStudioView: View {
             }
             .navigationTitle("Text")
             .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
+                ToolbarItemGroup(placement: .topBarTrailing) {
                     CoreMLImportButton()
+                    DiagnosticLogExportButton()
                 }
                 ToolbarItemGroup(placement: .keyboard) {
                     Spacer()
