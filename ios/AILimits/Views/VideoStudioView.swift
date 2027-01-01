@@ -3,7 +3,7 @@ import AVKit
 
 struct VideoStudioView: View {
     @EnvironmentObject private var engine: A15EngineStore
-    @State private var prompt: String = "Synthwave mountain horizon flyover"
+    @State private var prompt: String = "Will Smith eating spaghetti"
     @State private var frameCount: Double = 18
     @State private var fps: Double = 12
     @State private var dimension: Int = 384
@@ -25,9 +25,9 @@ struct VideoStudioView: View {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 16) {
                         VStack(alignment: .leading, spacing: 12) {
-                            Label("Video Prompt (Sharp up to 512×512)", systemImage: "video.fill")
+                            Label("Video Prompt (up to 512×512)", systemImage: "video.fill")
                                 .font(.headline)
-                            TextField("Describe motion (synthwave, ocean waves, space warp)...", text: $prompt, axis: .vertical)
+                            TextField("Describe the video to generate...", text: $prompt, axis: .vertical)
                                 .focused($isPromptFocused)
                                 .submitLabel(.done)
                                 .onSubmit {
@@ -46,6 +46,8 @@ struct VideoStudioView: View {
                             }
                             .pickerStyle(.segmented)
 
+                            InferenceProfilePicker()
+
                             HStack {
                                 Text("Frames: \(Int(frameCount))")
                                     .font(.caption.monospacedDigit())
@@ -63,20 +65,21 @@ struct VideoStudioView: View {
                                 player?.pause()
                                 player = nil
                                 videoURL = nil
-                                let freshSeed = engine.nextFreshSeed()
                                 Task {
-                                    let url = await engine.generateVideoURL(
-                                        prompt: prompt,
-                                        dimension: UInt32(dimension),
-                                        frameCount: UInt32(frameCount),
-                                        fps: Int32(fps),
-                                        seed: freshSeed
-                                    )
-                                    videoURL = url
-                                    if let url {
+                                    do {
+                                        let url = try await engine.generateVideoURL(
+                                            prompt: prompt,
+                                            dimension: UInt32(dimension),
+                                            frameCount: UInt32(frameCount),
+                                            fps: Int32(fps)
+                                        )
+                                        videoURL = url
                                         let p = AVPlayer(url: url)
                                         player = p
                                         p.play()
+                                    } catch {
+                                        videoURL = nil
+                                        player = nil
                                     }
                                 }
                             } label: {
@@ -87,6 +90,8 @@ struct VideoStudioView: View {
                             }
                             .liquidGlass(in: Capsule(), tint: .orange, interactive: true)
                             .disabled(engine.isGenerating)
+
+                            EngineStatusLine()
                         }
                         .padding(16)
                         .liquidGlass(in: RoundedRectangle(cornerRadius: 24, style: .continuous))
@@ -98,7 +103,7 @@ struct VideoStudioView: View {
                                     .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
 
                                 HStack {
-                                    Text("\(dimension)×\(dimension) • High Profile H.264 • \(Int(frameCount))f")
+                                    Text("\(dimension)×\(dimension) • H.264 • \(Int(frameCount))f • \(engine.lastGenerationSeconds.map(generationDurationText) ?? "")")
                                         .font(.caption.monospacedDigit())
                                         .foregroundStyle(.secondary)
                                     Spacer()

@@ -27,17 +27,15 @@ typedef struct {
     uint32_t eviction_count;
 } AiMemoryStats;
 
-/// Byte buffer returned from Rust. Always free with ai_limits_free_buffer().
 typedef struct {
-    uint8_t* ptr;
-    size_t len;
-    uint32_t width;
-    uint32_t height;
-    uint32_t frame_count;
-    uint32_t sample_rate;
-} AiByteBuffer;
+    uint32_t max_tokens;
+    uint32_t steps;
+    uint32_t audio_seconds;
+    float temperature;
+    uint32_t effort;
+} AiGenerationProfile;
 
-/// Returns static metadata string: "AI Limits v0.0.1 by Hotfix (A15 Bionic | 4GB Cap)".
+/// Returns static metadata string: "AI Limits v0.10.0 (A15 Bionic | 4096 MiB Cap)".
 const char* ai_limits_version_info(void);
 
 /// Initializes the global A15 Bionic memory guard with a strict 4096 MiB ceiling.
@@ -52,23 +50,8 @@ void ai_limits_release_modality(AiModality modality);
 /// Returns the current memory guard snapshot.
 AiMemoryStats ai_limits_memory_stats(void);
 
-/// Generates a local text response on-device (returns UTF-8 C string; free with ai_limits_free_string()).
-char* ai_limits_generate_text(const char* prompt, uint32_t max_tokens, float temperature);
-
-/// Generates an RGBA8 image buffer capped to max 512x512 for A15 4 GB RAM safety.
-AiByteBuffer ai_limits_generate_image(const char* prompt, uint32_t width, uint32_t height, uint32_t steps, uint64_t seed);
-
-/// Generates a packed sequence of RGBA8 video frames capped to 384x384 and 24 frames.
-AiByteBuffer ai_limits_generate_video(const char* prompt, uint32_t width, uint32_t height, uint32_t frame_count, uint64_t seed);
-
-/// Generates a playable 16-bit mono PCM WAV audio file from the prompt.
-AiByteBuffer ai_limits_generate_audio_wav(const char* prompt, uint32_t duration_seconds, uint64_t seed);
-
-/// Frees a C string allocated by ai_limits_core.
-void ai_limits_free_string(char* s);
-
-/// Frees a byte buffer allocated by ai_limits_core.
-void ai_limits_free_buffer(AiByteBuffer buf);
+/// Returns Low/Medium/High/Ultra settings for a profile index (0 through 3).
+AiGenerationProfile ai_limits_generation_profile(uint32_t profile);
 
 #ifdef __cplusplus
 }

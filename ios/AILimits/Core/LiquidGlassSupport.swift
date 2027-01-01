@@ -93,13 +93,59 @@ struct MemoryGuardPill: View {
             Text("A15 • \(engine.reservedMB)/\(engine.hardCapMB) MB")
                 .font(.caption.weight(.semibold).monospacedDigit())
             Spacer(minLength: 4)
-            Text("Hotfix v0.0.7")
+            Text("v0.10")
                 .font(.caption2.weight(.medium))
                 .foregroundStyle(.secondary)
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 6)
     }
+}
+
+struct InferenceProfilePicker: View {
+    @EnvironmentObject private var engine: A15EngineStore
+    private let profiles = ["Low", "Medium", "High", "Ultra"]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text("Speed / Quality")
+                .font(.caption.weight(.semibold))
+            Picker("Speed / Quality", selection: Binding(
+                get: { engine.selectedProfileIndex },
+                set: { engine.setGenerationProfile($0) }
+            )) {
+                ForEach(profiles.indices, id: \.self) { index in
+                    Text(profiles[index]).tag(index)
+                }
+            }
+            .pickerStyle(.segmented)
+            Text("Low is fastest • Ultra is highest effort / slowest")
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+        }
+    }
+}
+
+struct EngineStatusLine: View {
+    @EnvironmentObject private var engine: A15EngineStore
+
+    var body: some View {
+        Text(engine.lastStatus)
+            .font(.caption2)
+            .foregroundStyle(
+                engine.lastStatus.localizedCaseInsensitiveContains("failed")
+                    || engine.lastStatus.localizedCaseInsensitiveContains("unsupported")
+                    ? Color.red
+                    : Color.white.opacity(0.65)
+            )
+            .lineLimit(2)
+    }
+}
+
+func generationDurationText(_ seconds: Double) -> String {
+    seconds >= 60
+        ? String(format: "%.1f min", seconds / 60)
+        : String(format: "%.1f s", seconds)
 }
 
 extension View {

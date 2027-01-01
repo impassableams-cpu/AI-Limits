@@ -1,24 +1,36 @@
-# AI Limits (`v0.0.1`)
+# AI Limits (`v0.10`)
 
-**Developer:** Hotfix  
 **Target:** Apple A15 Bionic (6 GB unified RAM • **4,096 MiB hard cap**)  
-**Stack:** Rust (`aarch64-apple-ios`, `target-cpu=apple-a15`) + SwiftUI (iOS 26 **Liquid Glass**) + Core ML + AVFoundation
+**Stack:** Rust memory guard and inference profiles + Swift Core ML/SwiftUI + AVFoundation
 
-## Features
-- **Liquid Glass Floating Bottom Bar**: Native iOS 26 `TabView` with **Text**, **Image**, **Video**, and **Audio** tabs, scroll-to-minimize behavior (`.tabBarMinimizeBehavior(.onScrollDown)`), and a live **A15 RAM Guard** bottom accessory (`.tabViewBottomAccessory`). Graceful translucent glass fallback on iOS 18.
-- **Rust Core Engine (`rust-core/`)**:
-  - Strict **4,096 MiB** RAM ceiling with automatic **LRU eviction** (`memory_guard.rs`).
-  - Zero-dependency fast local engines for Text, Image (≤512×512 RGBA), Video (≤384×384, ≤24 frames), and Audio (24 kHz PCM16 WAV).
-  - Clean C FFI header (`rust-core/include/ai_limits_core.h`) linked statically into Swift.
-- **Core ML Ready**: Import `.mlmodelc` / `.mlpackage` models offline via Files app with A15 compute unit selection (`.all`, `.cpuAndGPU`, `.cpuAndNeuralEngine`) and `allowLowPrecisionAccumulationOnGPU = true`.
-- **LiveContainer Ready IPA**: Unsigned `AI-Limits-0.0.1.ipa` built automatically on GitHub Actions `macos-26` (Xcode 26 / iOS 26 SDK) and published to **GitHub Releases**.
+## Local model setup
 
-## Run Rust Core Locally
+AI Limits does not bundle model weights or generate procedural stand-ins. Import one compatible `.mlmodelc`, `.mlpackage`, or `.mlmodel` through the **Models** screen. Inference runs on-device using the selected Core ML compute units; there are no cloud calls.
+
+The model must expose a required String prompt input. Scalar inputs whose names identify token limits, temperature, steps, seed, width, height, frame count, duration, effort/quality, or frame rate are populated from the controls. Unsupported required inputs are reported rather than silently ignored. Speed profiles only affect inference when the model exposes corresponding effort inputs.
+
+Supported output contracts:
+- **Chat text:** a String output.
+- **Image:** an image output or a rank-3/4 RGB(A)/grayscale multi-array with 128–1024 pixel sides.
+- **Video:** a named `video`/`frame` rank-4 `[T,C,H,W]` / `[T,H,W,C]` or singleton-batch rank-5 RGB(A)/grayscale multi-array, with 2–24 frames.
+- **Speech/audio:** a named `audio`/`wave`/`sample`/`pcm` rank-1 or singleton-channel rank-2 multi-array.
+
+The runtime displays model inputs and outputs after loading. Models requiring tokenizer-specific tensor inputs, split pipelines, or output formats outside these contracts need a dedicated adapter and will return an explicit unsupported-schema error. The Will Smith eating spaghetti prompt is prefilled in the Image and Video studios for manual model acceptance testing; output quality depends on the imported model.
+
+## Speed / quality and diagnostics
+
+Choose **Low**, **Medium**, **High**, or **Ultra**. These profiles increase the model effort parameters when the imported model exposes matching scalar inputs; the app reports measured generation duration in seconds or minutes and does not promise fixed completion times. The opt-in game-style diagnostics HUD is controlled under **Models → Developer Options** and shows elapsed time, memory, thermal state, selected profile, active model, and task. iOS does not expose a reliable public live GPU or Neural Engine utilization counter.
+
+## Run Rust core locally
+
 ```bash
 cd rust-core
 cargo test
 cargo run --release
 ```
 
+The iOS build uses Rust for the memory guard and inference profile configuration, with Swift calling Core ML because it is the native iOS inference API.
+
 ## Install on iPhone (LiveContainer)
-Download `AI-Limits-0.0.1.ipa` from the **v0.0.1** GitHub Release and import it into **LiveContainer**.
+
+Download `AI-Limits-0.10.ipa` from the **v0.10** GitHub Release and import it into **LiveContainer**. Import the model file separately through Files after launching the app.

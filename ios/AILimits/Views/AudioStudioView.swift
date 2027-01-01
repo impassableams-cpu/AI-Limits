@@ -15,7 +15,7 @@ private final class AudioPlaybackDelegate: NSObject, AVAudioPlayerDelegate {
 
 struct AudioStudioView: View {
     @EnvironmentObject private var engine: A15EngineStore
-    @State private var prompt: String = "Trap drum beat with heavy kick"
+    @State private var prompt: String = "Hello. This is a local synthetic voice test."
     @State private var duration: Double = 4
     @State private var wavURL: URL? = nil
     @State private var waveformBars: [CGFloat] = []
@@ -24,15 +24,6 @@ struct AudioStudioView: View {
     @State private var isPlaying: Bool = false
     @State private var showModels = false
     @FocusState private var isPromptFocused: Bool
-
-    private let stylePresets = [
-        "Trap drum beat",
-        "Rain storm ocean",
-        "Lofi piano melody",
-        "808 bass wobble",
-        "Retro synth game",
-        "Acoustic guitar pluck",
-    ]
 
     var body: some View {
         NavigationStack {
@@ -45,9 +36,9 @@ struct AudioStudioView: View {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 16) {
                         VStack(alignment: .leading, spacing: 12) {
-                            Label("Audio Prompt (24 kHz WAV)", systemImage: "waveform")
+                            Label("Speech / Audio Prompt", systemImage: "waveform")
                                 .font(.headline)
-                            TextField("Describe drums, rain, piano, bass, synth, guitar...", text: $prompt, axis: .vertical)
+                            TextField("Enter speech text or describe audio...", text: $prompt, axis: .vertical)
                                 .focused($isPromptFocused)
                                 .submitLabel(.done)
                                 .onSubmit {
@@ -59,27 +50,7 @@ struct AudioStudioView: View {
                                 .background(.black.opacity(0.22), in: RoundedRectangle(cornerRadius: 14))
                                 .foregroundStyle(.white)
 
-                            ScrollView(.horizontal, showsIndicators: false) {
-                                HStack(spacing: 8) {
-                                    ForEach(stylePresets, id: \.self) { preset in
-                                        Button(preset) {
-                                            prompt = preset
-                                            isPromptFocused = false
-                                            hideKeyboard()
-                                        }
-                                        .font(.caption.weight(.semibold))
-                                        .padding(.horizontal, 12)
-                                        .padding(.vertical, 6)
-                                        .background(
-                                            prompt.lowercased() == preset.lowercased()
-                                                ? Color.mint.opacity(0.38)
-                                                : Color.white.opacity(0.10),
-                                            in: Capsule()
-                                        )
-                                        .foregroundStyle(.white)
-                                    }
-                                }
-                            }
+                            InferenceProfilePicker()
 
                             HStack {
                                 Text("Duration: \(Int(duration))s")
@@ -93,26 +64,30 @@ struct AudioStudioView: View {
                                 stopPlayback()
                                 wavURL = nil
                                 waveformBars = []
-                                let freshSeed = engine.nextFreshSeed()
                                 Task {
-                                    if let (url, bars) = await engine.generateAudioWAV(
-                                        prompt: prompt,
-                                        durationSeconds: UInt32(duration),
-                                        seed: freshSeed
-                                    ) {
+                                    do {
+                                        let (url, bars) = try await engine.generateAudioWAV(
+                                            prompt: prompt,
+                                            durationSeconds: UInt32(duration)
+                                        )
                                         wavURL = url
                                         waveformBars = bars
                                         playAudio(url: url)
+                                    } catch {
+                                        wavURL = nil
+                                        waveformBars = []
                                     }
                                 }
                             } label: {
-                                Label(engine.isGenerating ? "Synthesizing..." : "Generate Audio", systemImage: "music.note")
+                                Label(engine.isGenerating ? "Generating Audio..." : "Generate Speech / Audio", systemImage: "waveform")
                                     .font(.subheadline.weight(.semibold))
                                     .frame(maxWidth: .infinity)
                                     .padding(.vertical, 12)
                             }
                             .liquidGlass(in: Capsule(), tint: .mint, interactive: true)
                             .disabled(engine.isGenerating)
+
+                            EngineStatusLine()
                         }
                         .padding(16)
                         .liquidGlass(in: RoundedRectangle(cornerRadius: 24, style: .continuous))

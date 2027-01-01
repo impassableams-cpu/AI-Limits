@@ -35,13 +35,10 @@ impl Modality {
 
     pub fn default_budget_mb(self) -> u64 {
         match self {
-            // Quantized Q4_0 ~3B Core ML / GGUF LLM + KV cache
+            // Working-set estimates for the corresponding local inference task.
             Modality::Text => 2_200,
-            // SD 1.5 / Core ML FP16 attention-sliced pipeline (512x512 max)
             Modality::Image => 1_850,
-            // Keyframe diffusion + frame interpolator (384x384, <=24 frames)
             Modality::Video => 2_600,
-            // Compact neural/DSP audio synthesizer
             Modality::Audio => 420,
         }
     }

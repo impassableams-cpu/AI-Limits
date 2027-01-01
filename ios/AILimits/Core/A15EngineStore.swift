@@ -7,14 +7,9 @@ struct SavedCoreMLModel: Identifiable, Equatable {
     let name: String
     let url: URL
     let sizeMB: UInt64
-    let isPipelineFolder: Bool
-    let componentCount: Int
 }
 
-/// Hardware profile, strict 4,096 MiB RAM guard, and persistent Core ML model manager
-/// for Apple A15 Bionic (6 GB unified RAM). Supports single `.mlmodelc`/`.mlpackage`/`.mlmodel`
-/// files as well as full compiled Stable Diffusion split-einsum folders (e.g.
-/// `coreml-stable-diffusion-v1-5-palettized_split_einsum_v2_compiled`, ~1.7 GB).
+/// Hardware profile, strict 4,096 MiB RAM guard, and local Core ML model manager.
 @MainActor
 final class A15EngineStore: ObservableObject {
     @Published var reservedMB: UInt64 = 0
@@ -25,12 +20,20 @@ final class A15EngineStore: ObservableObject {
     @Published var computeUnitLabel: String = "A15 All (CPU + GPU + NE)"
     @Published var savedModels: [SavedCoreMLModel] = []
     @Published var loadedModelName: String? = nil
+    @Published var activeModelSizeMB: UInt64 = 0
     @Published var loadedModelInputs: [String] = []
     @Published var loadedModelOutputs: [String] = []
-    @Published var loadedPipelineComponents: [String] = []
-    @Published var lastStatus: String = "AI Limits v0.0.7 by Hotfix • Ready"
+    @Published var profileControlsAvailable = false
+    @Published var lastStatus: String = "AI Limits v0.10 • Import a local Core ML model"
     @Published var isGenerating: Bool = false
-    @Published var generationCounter: UInt64 = 0
+    @Published var selectedProfileIndex: Int = UserDefaults.standard.object(forKey: "generationProfile") == nil
+        ? 2
+        : UserDefaults.standard.integer(forKey: "generationProfile")
+    @Published var showsDiagnosticsHUD: Bool = UserDefaults.standard.bool(forKey: "showsDiagnosticsHUD")
+    @Published var lastGenerationSeconds: Double?
+    @Published var activeTaskLabel: String = "Idle"
+    @Published var thermalStateLabel: String = "Unknown"
+    @Published var generationStartedAt: Date?
 
     var selectedComputeUnits: MLComputeUnits = .all
     private var activeMLModel: MLModel? = nil
@@ -53,6 +56,7 @@ final class A15EngineStore: ObservableObject {
         deviceRAMMB = physicalMB > 0 ? physicalMB : 6_144
         refreshStats()
         refreshSavedModels()
+        refreshThermalState()
     }
 
     func refreshStats() {
@@ -61,12 +65,27 @@ final class A15EngineStore: ObservableObject {
         hardCapMB = stats.hard_cap_mb
         evictionCount = stats.eviction_count
         availableOSMemoryMB = UInt64(os_proc_available_memory() / (1024 * 1024))
+        refreshThermalState()
     }
 
-    func nextFreshSeed() -> UInt64 {
-        generationCounter &+= 1
-        let now = UInt64(Date().timeIntervalSince1970 * 1_000_000)
-        return UInt64.random(in: 1...UInt64.max) ^ now ^ (generationCounter &* 0x9E37_79B9_7F4A_7C15)
+    func setGenerationProfile(_ index: Int) {
+        selectedProfileIndex = min(max(index, 0), 3)
+        UserDefaults.standard.set(selectedProfileIndex, forKey: "generationProfile")
+    }
+
+    func setDiagnosticsHUDVisible(_ visible: Bool) {
+        showsDiagnosticsHUD = visible
+        UserDefaults.standard.set(visible, forKey: "showsDiagnosticsHUD")
+    }
+
+    private func refreshThermalState() {
+        switch ProcessInfo.processInfo.thermalState {
+        case .nominal: thermalStateLabel = "Nominal"
+        case .fair: thermalStateLabel = "Fair"
+        case .serious: thermalStateLabel = "Serious"
+        case .critical: thermalStateLabel = "Critical"
+        @unknown default: thermalStateLabel = "Unknown"
+        }
     }
 
     func setComputeUnits(_ units: MLComputeUnits, label: String) {
@@ -78,10 +97,8 @@ final class A15EngineStore: ObservableObject {
         }
     }
 
-    // MARK: - Persistent Core ML Model & Pipeline Folder Discovery
+    // MARK: - Persistent Core ML Model Discovery
 
-    /// Scans both `Documents/` and `Documents/Models/` so folders placed directly in Files app
-    /// (like `coreml-stable-diffusion-v1-5-palettized_split_einsum_v2_compiled`) are discovered automatically.
     func refreshSavedModels() {
         let fm = FileManager.default
         let validExts = Set(["mlmodelc", "mlpackage", "mlmodel"])
@@ -109,29 +126,9 @@ final class A15EngineStore: ObservableObject {
                         id: path,
                         name: url.lastPathComponent,
                         url: url,
-                        sizeMB: mb,
-                        isPipelineFolder: false,
-                        componentCount: 1
+                        sizeMB: mb
                     ))
                     seenPaths.insert(path)
-                } else {
-                    var isDir: ObjCBool = false
-                    if fm.fileExists(atPath: path, isDirectory: &isDir), isDir.boolValue {
-                        let components = Self.findCompiledComponents(inside: url)
-                        if !components.isEmpty {
-                            let bytes = Self.directorySize(at: url)
-                            let mb = max(bytes / (1024 * 1024), 1)
-                            discovered.append(SavedCoreMLModel(
-                                id: path,
-                                name: url.lastPathComponent,
-                                url: url,
-                                sizeMB: mb,
-                                isPipelineFolder: true,
-                                componentCount: components.count
-                            ))
-                            seenPaths.insert(path)
-                        }
-                    }
                 }
             }
         }
@@ -147,24 +144,15 @@ final class A15EngineStore: ObservableObject {
             }
 
             let fm = FileManager.default
-            var isDir: ObjCBool = false
-            guard fm.fileExists(atPath: url.path, isDirectory: &isDir) else {
+            guard fm.fileExists(atPath: url.path) else {
                 lastStatus = "File or folder not found: \(url.lastPathComponent)"
                 return
             }
 
             let ext = url.pathExtension.lowercased()
             let validExts = Set(["mlmodelc", "mlpackage", "mlmodel"])
-            let isFolderBundle = isDir.boolValue && !validExts.contains(ext)
-
-            if isFolderBundle {
-                let components = Self.findCompiledComponents(inside: url)
-                guard !components.isEmpty else {
-                    lastStatus = "No .mlmodelc / .mlpackage found inside \(url.lastPathComponent)."
-                    return
-                }
-            } else if !validExts.contains(ext) {
-                lastStatus = "Unsupported item (.\(ext)). Import a Core ML model or compiled SD folder."
+            if !validExts.contains(ext) {
+                lastStatus = "Unsupported item (.\(ext)). Import a single .mlmodelc, .mlpackage, or .mlmodel file."
                 return
             }
 
@@ -188,22 +176,21 @@ final class A15EngineStore: ObservableObject {
     }
 
     func loadCoreMLModel(from url: URL, displayName: String) {
-        let fm = FileManager.default
+        ai_limits_release_modality(AI_MODALITY_TEXT)
+        activeMLModel = nil
+        loadedModelName = nil
+        loadedModelInputs = []
+        loadedModelOutputs = []
+        profileControlsAvailable = false
+        activeModelSizeMB = 0
+
         let ext = url.pathExtension.lowercased()
         let validExts = Set(["mlmodelc", "mlpackage", "mlmodel"])
-        var isDir: ObjCBool = false
-        let isPipeline = fm.fileExists(atPath: url.path, isDirectory: &isDir) && isDir.boolValue && !validExts.contains(ext)
-
-        if isPipeline {
-            let components = Self.findCompiledComponents(inside: url)
-            loadedModelName = displayName
-            loadedPipelineComponents = components.map { $0.lastPathComponent }.sorted()
-            loadedModelInputs = ["prompt (String)"]
-            loadedModelOutputs = ["image / latent (MLMultiArray)"]
-            activeMLModel = nil
-            lastStatus = "Pipeline active: \(displayName) (\(components.count) Core ML components • \(computeUnitLabel))"
+        guard validExts.contains(ext) else {
+            lastStatus = "Unsupported model item: import a single .mlmodelc, .mlpackage, or .mlmodel file."
             return
         }
+        let fm = FileManager.default
 
         do {
             let config = MLModelConfiguration()
@@ -227,177 +214,202 @@ final class A15EngineStore: ObservableObject {
                 compiledURL = url
             }
 
+            let modelSizeMB = max(Self.directorySize(at: compiledURL) / (1024 * 1024), 1)
+            guard modelSizeMB <= hardCapMB,
+                  ai_limits_reserve_modality(AI_MODALITY_TEXT, modelSizeMB) else {
+                lastStatus = "Rejected \(displayName): estimated model size exceeds the A15 memory guard."
+                refreshStats()
+                return
+            }
             let model = try MLModel(contentsOf: compiledURL, configuration: config)
             activeMLModel = model
-            loadedPipelineComponents = []
             loadedModelName = compiledURL.lastPathComponent
-            loadedModelInputs = model.modelDescription.inputDescriptionsByName.map { "\($0.key) (\($0.value.type.rawValue))" }.sorted()
-            loadedModelOutputs = model.modelDescription.outputDescriptionsByName.map { "\($0.key) (\($0.value.type.rawValue))" }.sorted()
-            lastStatus = "Active Core ML: \(compiledURL.lastPathComponent) • \(computeUnitLabel)"
+            activeModelSizeMB = modelSizeMB
+            loadedModelInputs = model.modelDescription.inputDescriptionsByName.map {
+                "\($0.key) (\($0.value.type.rawValue)\($0.value.isOptional ? ", optional" : ""))"
+            }.sorted()
+            loadedModelOutputs = model.modelDescription.outputDescriptionsByName.map { name, description in
+                if let constraint = description.multiArrayConstraint {
+                    return "\(name) (multiArray \(constraint.shape))"
+                }
+                return "\(name) (\(description.type.rawValue))"
+            }.sorted()
+            profileControlsAvailable = Self.hasProfileInputs(model)
+            let profileStatus = profileControlsAvailable
+                ? "Low–Ultra controls available"
+                : "Model has no matching effort inputs"
+            lastStatus = "Active Core ML: \(compiledURL.lastPathComponent) • \(computeUnitLabel) • \(profileStatus)"
+            refreshStats()
         } catch {
+            ai_limits_release_modality(AI_MODALITY_TEXT)
             lastStatus = "Core ML load error: \(error.localizedDescription)"
+            refreshStats()
         }
     }
 
     func unloadModel() {
+        ai_limits_release_modality(AI_MODALITY_TEXT)
         activeMLModel = nil
         loadedModelName = nil
         loadedModelInputs = []
         loadedModelOutputs = []
-        loadedPipelineComponents = []
-        lastStatus = "Unloaded Core ML model • Using Rust local engine"
+        profileControlsAvailable = false
+        activeModelSizeMB = 0
+        lastStatus = "No active model • Import a compatible local Core ML model"
+        refreshStats()
     }
 
     func deleteModel(_ model: SavedCoreMLModel) {
         if loadedModelName == model.name {
             unloadModel()
         }
-        try? FileManager.default.removeItem(at: model.url)
-        refreshSavedModels()
-        lastStatus = "Deleted \(model.name)"
+        do {
+            try FileManager.default.removeItem(at: model.url)
+            refreshSavedModels()
+            lastStatus = "Deleted \(model.name)"
+        } catch {
+            lastStatus = "Delete failed: \(error.localizedDescription)"
+        }
     }
 
-    private func runCoreMLTextIfCompatible(prompt: String) -> String? {
-        guard let model = activeMLModel else { return nil }
-        let inputs = model.modelDescription.inputDescriptionsByName
-        if let stringInput = inputs.first(where: { $0.value.type == .string }) {
-            do {
-                let provider = try MLDictionaryFeatureProvider(dictionary: [stringInput.key: prompt])
-                let out = try model.prediction(from: provider)
-                var lines: [String] = ["Core ML (\(loadedModelName ?? "model")) inference succeeded:"]
-                for name in out.featureNames.sorted() {
-                    if let val = out.featureValue(for: name) {
-                        switch val.type {
-                        case .string:
-                            lines.append("• \(name): \(val.stringValue)")
-                        case .int64:
-                            lines.append("• \(name): \(val.int64Value)")
-                        case .double:
-                            lines.append(String(format: "• %@: %.4f", name, val.doubleValue))
-                        case .dictionary:
-                            let top = val.dictionaryValue
-                                .sorted { ($0.value.doubleValue) > ($1.value.doubleValue) }
-                                .prefix(5)
-                                .map { "\($0.key): \(String(format: "%.3f", $0.value.doubleValue))" }
-                                .joined(separator: ", ")
-                            lines.append("• \(name): {\(top)}")
-                        default:
-                            lines.append("• \(name): \(val.description)")
-                        }
-                    }
-                }
-                return lines.joined(separator: "\n")
-            } catch {
-                return "Core ML prediction error on \(loadedModelName ?? "model"): \(error.localizedDescription)"
-            }
+    func generateText(prompt: String) async throws -> String {
+        try await runGeneration(task: .text) {
+            let output = try await self.predict(prompt: prompt, task: .text)
+            return try LocalModelInference.text(from: output)
         }
-        return nil
     }
 
-    // MARK: - Rust FFI Wrappers
-
-    func generateText(prompt: String, maxTokens: UInt32, temperature: Float) async -> String {
-        isGenerating = true
-        let runSeed = nextFreshSeed()
-        defer {
-            isGenerating = false
-            refreshStats()
+    func generateImage(prompt: String, dimension: UInt32) async throws -> UIImage {
+        try await runGeneration(task: .image) {
+            let output = try await self.predict(
+                prompt: prompt,
+                task: .image,
+                width: Int(dimension),
+                height: Int(dimension)
+            )
+            return try LocalModelInference.image(from: output)
         }
-        if let mlResult = runCoreMLTextIfCompatible(prompt: prompt), activeMLModel != nil {
-            return mlResult
-        }
-
-        let tag = String(format: "%06X", runSeed & 0xFF_FFFF)
-        return await Task.detached(priority: .userInitiated) {
-            prompt.withCString { cPrompt in
-                guard let cResult = ai_limits_generate_text(cPrompt, maxTokens, temperature) else {
-                    return "Engine returned empty output."
-                }
-                defer { ai_limits_free_string(cResult) }
-                let body = String(cString: cResult)
-                return "\(body) • Run #\(tag)"
-            }
-        }.value
     }
 
-    func generateImage(prompt: String, dimension: UInt32, steps: UInt32, seed: UInt64) async -> UIImage? {
-        isGenerating = true
-        defer {
-            isGenerating = false
-            refreshStats()
-        }
-        return await Task.detached(priority: .userInitiated) {
-            let buf = prompt.withCString { cPrompt in
-                ai_limits_generate_image(cPrompt, dimension, dimension, steps, seed)
-            }
-            defer { ai_limits_free_buffer(buf) }
-            guard let ptr = buf.ptr, buf.len > 0, buf.width > 0, buf.height > 0 else {
-                return nil
-            }
-            let data = Data(bytes: ptr, count: buf.len)
-            return Self.imageFromRGBA(data: data, width: Int(buf.width), height: Int(buf.height))
-        }.value
-    }
-
-    func generateVideoURL(prompt: String, dimension: UInt32, frameCount: UInt32, fps: Int32, seed: UInt64) async -> URL? {
-        isGenerating = true
-        defer {
-            isGenerating = false
-            refreshStats()
-        }
-        return await Task.detached(priority: .userInitiated) {
-            let buf = prompt.withCString { cPrompt in
-                ai_limits_generate_video(cPrompt, dimension, dimension, frameCount, seed)
-            }
-            defer { ai_limits_free_buffer(buf) }
-            guard let ptr = buf.ptr, buf.len > 0, buf.width > 0, buf.height > 0, buf.frame_count > 0 else {
-                return nil
-            }
-            let data = Data(bytes: ptr, count: buf.len)
-            return try? VideoExporter.exportMP4(
-                rgbaFrames: data,
-                width: Int(buf.width),
-                height: Int(buf.height),
-                frameCount: Int(buf.frame_count),
+    func generateVideoURL(
+        prompt: String,
+        dimension: UInt32,
+        frameCount: UInt32,
+        fps: Int32
+    ) async throws -> URL {
+        try await runGeneration(task: .video) {
+            let output = try await self.predict(
+                prompt: prompt,
+                task: .video,
+                width: Int(dimension),
+                height: Int(dimension),
+                frameCount: Int(frameCount),
+                framesPerSecond: Int(fps)
+            )
+            let frames = try LocalModelInference.video(from: output)
+            return try VideoExporter.exportMP4(
+                rgbaFrames: frames.rgba,
+                width: frames.width,
+                height: frames.height,
+                frameCount: frames.frameCount,
                 fps: fps
+            )
+        }
+    }
+
+    func generateAudioWAV(prompt: String, durationSeconds: UInt32) async throws -> (URL, [CGFloat]) {
+        try await runGeneration(task: .audio) {
+            let output = try await self.predict(
+                prompt: prompt,
+                task: .audio,
+                durationSeconds: Int(durationSeconds)
+            )
+            let data = try LocalModelInference.audioWAV(from: output, durationSeconds: Int(durationSeconds))
+            let bars = Self.extractWaveformBars(fromWAV: data, barCount: 28)
+            let url = FileManager.default.temporaryDirectory
+                .appendingPathComponent("ai_limits_\(UUID().uuidString.prefix(8)).wav")
+            try data.write(to: url, options: .atomic)
+            return (url, bars)
+        }
+    }
+
+    private func predict(
+        prompt: String,
+        task: LocalInferenceTask,
+        width: Int = 0,
+        height: Int = 0,
+        frameCount: Int = 0,
+        durationSeconds: Int = 0,
+        framesPerSecond: Int = 0
+    ) async throws -> MLFeatureProvider {
+        guard let model = activeMLModel else { throw LocalInferenceError.modelNotLoaded }
+        let profile = LocalInferenceProfile.load(UInt32(min(max(selectedProfileIndex, 0), 3)))
+        guard !prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            throw LocalInferenceError.invalidOutput("Enter a prompt before generating.")
+        }
+        return try await Task.detached(priority: .userInitiated) {
+            try LocalModelInference.predict(
+                model: model,
+                prompt: prompt,
+                task: task,
+                profile: profile,
+                width: width,
+                height: height,
+                frameCount: frameCount,
+                durationSeconds: durationSeconds,
+                framesPerSecond: framesPerSecond
             )
         }.value
     }
 
-    func generateAudioWAV(prompt: String, durationSeconds: UInt32, seed: UInt64) async -> (URL, [CGFloat])? {
+    private func runGeneration<Result>(
+        task: LocalInferenceTask,
+        operation: () async throws -> Result
+    ) async throws -> Result {
+        guard !isGenerating else {
+            let error = LocalInferenceError.invalidOutput("Another generation is already running.")
+            lastStatus = error.localizedDescription
+            throw error
+        }
+        guard activeMLModel != nil else {
+            lastStatus = LocalInferenceError.modelNotLoaded.localizedDescription
+            throw LocalInferenceError.modelNotLoaded
+        }
+        let taskBudgetMB: UInt64
+        switch task {
+        case .text: taskBudgetMB = 2_200
+        case .image: taskBudgetMB = 1_850
+        case .video: taskBudgetMB = 2_600
+        case .audio: taskBudgetMB = 420
+        }
+        let requestedBudgetMB = max(activeModelSizeMB, taskBudgetMB)
+        guard ai_limits_reserve_modality(AI_MODALITY_TEXT, requestedBudgetMB) else {
+            let error = LocalInferenceError.invalidOutput("Estimated model and inference budget exceeds the 4,096 MiB guard.")
+            lastStatus = error.localizedDescription
+            refreshStats()
+            throw error
+        }
         isGenerating = true
+        activeTaskLabel = task.rawValue.capitalized
+        generationStartedAt = Date()
+        let startedAt = DispatchTime.now().uptimeNanoseconds
         defer {
             isGenerating = false
+            activeTaskLabel = "Idle"
+            generationStartedAt = nil
             refreshStats()
         }
-        return await Task.detached(priority: .userInitiated) {
-            let buf = prompt.withCString { cPrompt in
-                ai_limits_generate_audio_wav(cPrompt, durationSeconds, seed)
-            }
-            defer { ai_limits_free_buffer(buf) }
-            guard let ptr = buf.ptr, buf.len > 44 else { return nil }
-            let data = Data(bytes: ptr, count: buf.len)
-            let bars = Self.extractWaveformBars(fromWAV: data, barCount: 28)
-            let url = FileManager.default.temporaryDirectory
-                .appendingPathComponent("ai_limits_\(UUID().uuidString.prefix(8)).wav")
-            do {
-                try data.write(to: url, options: .atomic)
-                return (url, bars)
-            } catch {
-                return nil
-            }
-        }.value
-    }
-
-    nonisolated private static func findCompiledComponents(inside folder: URL) -> [URL] {
-        let fm = FileManager.default
-        let validExts = Set(["mlmodelc", "mlpackage", "mlmodel"])
-        guard let items = try? fm.contentsOfDirectory(
-            at: folder,
-            includingPropertiesForKeys: nil,
-            options: [.skipsHiddenFiles]
-        ) else { return [] }
-        return items.filter { validExts.contains($0.pathExtension.lowercased()) }
+        do {
+            let result = try await operation()
+            lastGenerationSeconds = Double(DispatchTime.now().uptimeNanoseconds - startedAt) / 1_000_000_000
+            let duration = generationDurationText(lastGenerationSeconds ?? 0)
+            lastStatus = "\(task.rawValue.capitalized) complete • \(duration) • \(loadedModelName ?? "Core ML")"
+            return result
+        } catch {
+            lastGenerationSeconds = Double(DispatchTime.now().uptimeNanoseconds - startedAt) / 1_000_000_000
+            lastStatus = "\(task.rawValue.capitalized) failed • \(error.localizedDescription)"
+            throw error
+        }
     }
 
     nonisolated private static func extractWaveformBars(fromWAV data: Data, barCount: Int) -> [CGFloat] {
@@ -447,25 +459,19 @@ final class A15EngineStore: ObservableObject {
         return total
     }
 
-    nonisolated private static func imageFromRGBA(data: Data, width: Int, height: Int) -> UIImage? {
-        let colorSpace = CGColorSpaceCreateDeviceRGB()
-        let bitmapInfo = CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue)
-        guard let provider = CGDataProvider(data: data as CFData),
-              let cgImage = CGImage(
-                width: width,
-                height: height,
-                bitsPerComponent: 8,
-                bitsPerPixel: 32,
-                bytesPerRow: width * 4,
-                space: colorSpace,
-                bitmapInfo: bitmapInfo,
-                provider: provider,
-                decode: nil,
-                shouldInterpolate: true,
-                intent: .defaultIntent
-              ) else {
-            return nil
+    private static func hasProfileInputs(_ model: MLModel) -> Bool {
+        model.modelDescription.inputDescriptionsByName.keys.contains { name in
+            let key = name.lowercased()
+            guard let description = model.modelDescription.inputDescriptionsByName[name],
+                  description.type == .int64 || description.type == .double else { return false }
+            return key.contains("token")
+                || key == "max_length"
+                || key == "sequence_length"
+                || key.contains("step")
+                || key.contains("iteration")
+                || key.contains("effort")
+                || key.contains("quality")
         }
-        return UIImage(cgImage: cgImage)
     }
+
 }

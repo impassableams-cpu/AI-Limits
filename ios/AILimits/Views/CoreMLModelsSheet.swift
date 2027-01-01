@@ -10,16 +10,45 @@ struct CoreMLModelsSheet: View {
     var body: some View {
         NavigationStack {
             List {
-                Section("Import Your Own Core ML Model or Folder") {
+                Section("Import One Local Model") {
                     Button {
                         showImporter = true
                     } label: {
-                        Label("Import Model or Compiled SD Folder", systemImage: "folder.badge.plus")
+                        Label("Import All-in-One Model", systemImage: "folder.badge.plus")
                     }
 
-                    Text("Supports single .mlmodelc / .mlpackage / .mlmodel files AND full compiled folders dropped in Files app (like coreml-stable-diffusion-v1-5-palettized_split_einsum_v2_compiled, ~1.7 GB). Scans both AI Limits/ and AI Limits/Models/.")
+                    Text("Choose one .mlmodelc, .mlpackage, or .mlmodel file from Files. The app inspects its schema and only runs tasks it can support locally.")
                         .font(.caption)
                         .foregroundStyle(.secondary)
+                }
+
+                Section("Developer Options") {
+                    Toggle(
+                        "Show Diagnostics HUD",
+                        isOn: Binding(
+                            get: { engine.showsDiagnosticsHUD },
+                            set: { engine.setDiagnosticsHUDVisible($0) }
+                        )
+                    )
+
+                    Picker("Speed / Quality", selection: Binding(
+                        get: { engine.selectedProfileIndex },
+                        set: { engine.setGenerationProfile($0) }
+                    )) {
+                        Text("Low").tag(0)
+                        Text("Medium").tag(1)
+                        Text("High").tag(2)
+                        Text("Ultra").tag(3)
+                    }
+                    .pickerStyle(.segmented)
+                    Text("Low uses the least inference effort; Ultra uses the most. Elapsed time is measured, not guaranteed.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    if engine.loadedModelName != nil && !engine.profileControlsAvailable {
+                        Text("The loaded model exposes no matching effort inputs, so these profile choices will not change its inference settings.")
+                            .font(.caption)
+                            .foregroundStyle(.orange)
+                    }
                 }
 
                 Section("A15 Compute Units") {
@@ -44,9 +73,9 @@ struct CoreMLModelsSheet: View {
                     .labelsHidden()
                 }
 
-                Section("Saved Models & Folders (\(engine.savedModels.count))") {
+                Section("Saved Models (\(engine.savedModels.count))") {
                     if engine.savedModels.isEmpty {
-                        Text("No Core ML models found yet. Tap Import above or drop your folder into AI Limits/ or AI Limits/Models/ in the Files app.")
+                        Text("No Core ML models found. Tap Import above to select a model from Files.")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     } else {
@@ -56,8 +85,7 @@ struct CoreMLModelsSheet: View {
                                     Text(model.name)
                                         .font(.subheadline.weight(.semibold))
                                         .lineLimit(2)
-                                    let kind = model.isPipelineFolder ? "SD Folder (\(model.componentCount) parts)" : "Core ML Model"
-                                    Text("\(model.sizeMB) MB • \(kind) • \(engine.loadedModelName == model.name ? "Active" : "Tap Load")")
+                                    Text("\(model.sizeMB) MB • Core ML Model • \(engine.loadedModelName == model.name ? "Active" : "Tap Load")")
                                         .font(.caption)
                                         .foregroundStyle(engine.loadedModelName == model.name ? .green : .secondary)
                                 }
@@ -89,11 +117,6 @@ struct CoreMLModelsSheet: View {
                     Section("Active Model Schema") {
                         Text(active)
                             .font(.subheadline.weight(.semibold))
-                        if !engine.loadedPipelineComponents.isEmpty {
-                            Text("Components: \(engine.loadedPipelineComponents.joined(separator: ", "))")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                        }
                         if !engine.loadedModelInputs.isEmpty {
                             Text("Inputs: \(engine.loadedModelInputs.joined(separator: ", "))")
                                 .font(.caption)

@@ -2,10 +2,8 @@ import SwiftUI
 
 struct ImageStudioView: View {
     @EnvironmentObject private var engine: A15EngineStore
-    @State private var prompt: String = "Cyberpunk neon city rain reflection"
+    @State private var prompt: String = "Will Smith eating spaghetti"
     @State private var dimension: Int = 512
-    @State private var steps: Double = 24
-    @State private var seed: Int = 42
     @State private var generatedImage: UIImage? = nil
     @State private var showModels = false
     @FocusState private var isPromptFocused: Bool
@@ -23,9 +21,9 @@ struct ImageStudioView: View {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 16) {
                         VStack(alignment: .leading, spacing: 12) {
-                            Label("Image Prompt (Sharp up to 1024×1024)", systemImage: "photo.fill")
+                            Label("Image Prompt", systemImage: "photo.fill")
                                 .font(.headline)
-                            TextField("Describe a scene (city, mountains, ocean, space, forest, glass)...", text: $prompt, axis: .vertical)
+                            TextField("Describe the image to generate...", text: $prompt, axis: .vertical)
                                 .focused($isPromptFocused)
                                 .submitLabel(.done)
                                 .onSubmit {
@@ -44,34 +42,32 @@ struct ImageStudioView: View {
                             }
                             .pickerStyle(.segmented)
 
-                            HStack {
-                                Text("Detail: \(Int(steps))")
-                                    .font(.caption.monospacedDigit())
-                                Slider(value: $steps, in: 6...30, step: 2)
-                            }
+                            InferenceProfilePicker()
 
                             Button {
                                 isPromptFocused = false
                                 hideKeyboard()
                                 generatedImage = nil
-                                let freshSeed = engine.nextFreshSeed()
-                                seed = Int(freshSeed % 99_999) + 1
                                 Task {
-                                    generatedImage = await engine.generateImage(
-                                        prompt: prompt,
-                                        dimension: UInt32(dimension),
-                                        steps: UInt32(steps),
-                                        seed: freshSeed
-                                    )
+                                    do {
+                                        generatedImage = try await engine.generateImage(
+                                            prompt: prompt,
+                                            dimension: UInt32(dimension)
+                                        )
+                                    } catch {
+                                        generatedImage = nil
+                                    }
                                 }
                             } label: {
-                                Label(engine.isGenerating ? "Rendering Sharp Image..." : "Generate Image", systemImage: "wand.and.stars")
+                                Label(engine.isGenerating ? "Generating Image..." : "Generate Image", systemImage: "wand.and.stars")
                                     .font(.subheadline.weight(.semibold))
                                     .frame(maxWidth: .infinity)
                                     .padding(.vertical, 12)
                             }
                             .liquidGlass(in: Capsule(), tint: .purple, interactive: true)
                             .disabled(engine.isGenerating)
+
+                            EngineStatusLine()
                         }
                         .padding(16)
                         .liquidGlass(in: RoundedRectangle(cornerRadius: 24, style: .continuous))
@@ -86,7 +82,7 @@ struct ImageStudioView: View {
                                     .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
 
                                 HStack {
-                                    Text("\(dimension)×\(dimension) • Sharpened • Seed #\(seed)")
+                                    Text("\(dimension)×\(dimension) • \(engine.lastGenerationSeconds.map(generationDurationText) ?? "")")
                                         .font(.caption.monospacedDigit())
                                         .foregroundStyle(.secondary)
                                     Spacer()

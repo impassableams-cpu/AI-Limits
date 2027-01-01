@@ -1,9 +1,9 @@
 [package]
 name = "ai_limits_core"
-version = "0.0.7"
+version = "0.10.0"
 edition = "2021"
 authors = ["Hotfix"]
-description = "A15 Bionic optimized local generative AI core engine (Text, Image, Video, Audio) with strict 4 GB RAM cap."
+description = "A15 Bionic local Core ML inference profiles and strict 4 GB RAM guard."
 
 [lib]
 name = "ai_limits_core"

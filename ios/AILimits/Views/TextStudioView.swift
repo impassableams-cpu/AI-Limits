@@ -1,12 +1,10 @@
 import SwiftUI
-import CoreML
 
 struct TextStudioView: View {
     @EnvironmentObject private var engine: A15EngineStore
-    @State private var prompt: String = "Explain A15 Bionic RAM limits and Core ML"
+    @State private var prompt: String = ""
     @State private var output: String = ""
-    @State private var maxTokens: Double = 512
-    @State private var temperature: Double = 0.7
+    @State private var conversation: [String] = []
     @State private var showModels = false
     @FocusState private var isPromptFocused: Bool
 
@@ -23,7 +21,7 @@ struct TextStudioView: View {
                         headerCard
 
                         VStack(alignment: .leading, spacing: 10) {
-                            Label("Prompt", systemImage: "text.bubble.fill")
+                            Label("Message", systemImage: "text.bubble.fill")
                                 .font(.headline)
                             TextEditor(text: $prompt)
                                 .focused($isPromptFocused)
@@ -33,36 +31,47 @@ struct TextStudioView: View {
                                 .background(.black.opacity(0.22), in: RoundedRectangle(cornerRadius: 14))
                                 .foregroundStyle(.white)
 
-                            HStack {
-                                Text("Tokens: \(Int(maxTokens))")
-                                    .font(.caption.monospacedDigit())
-                                Slider(value: $maxTokens, in: 64...2048, step: 64)
-                            }
-                            HStack {
-                                Text(String(format: "Temp: %.2f", temperature))
-                                    .font(.caption.monospacedDigit())
-                                Slider(value: $temperature, in: 0.0...1.5, step: 0.05)
-                            }
+                            InferenceProfilePicker()
 
                             HStack(spacing: 12) {
                                 Button {
                                     isPromptFocused = false
                                     hideKeyboard()
-                                    output = ""
+                                    let message = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
+                                    guard !message.isEmpty else { return }
+                                    let context = (conversation + ["User: \(message)", "Assistant:"])
+                                        .joined(separator: "\n")
                                     Task {
-                                        output = await engine.generateText(
-                                            prompt: prompt,
-                                            maxTokens: UInt32(maxTokens),
-                                            temperature: Float(temperature)
-                                        )
+                                        do {
+                                            let answer = try await engine.generateText(prompt: context)
+                                            conversation.append("User: \(message)")
+                                            conversation.append("Assistant: \(answer)")
+                                            output = conversation.joined(separator: "\n\n")
+                                            prompt = ""
+                                        } catch {
+                                            output = conversation.joined(separator: "\n\n")
+                                        }
                                     }
                                 } label: {
-                                    Label(engine.isGenerating ? "Generating..." : "Generate", systemImage: "sparkles")
+                                    Label(engine.isGenerating ? "Thinking..." : "Send", systemImage: "paperplane.fill")
                                         .font(.subheadline.weight(.semibold))
                                         .frame(maxWidth: .infinity)
                                         .padding(.vertical, 12)
                                 }
                                 .liquidGlass(in: Capsule(), tint: .cyan, interactive: true)
+                                .disabled(engine.isGenerating)
+
+                                Button {
+                                    conversation = []
+                                    output = ""
+                                    prompt = ""
+                                } label: {
+                                    Image(systemName: "trash")
+                                        .font(.subheadline.weight(.semibold))
+                                        .padding(12)
+                                }
+                                .liquidGlass(in: Circle(), interactive: true)
+                                .accessibilityLabel("Clear conversation")
                                 .disabled(engine.isGenerating)
 
                                 Button {
@@ -135,7 +144,7 @@ struct TextStudioView: View {
     private var headerCard: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack {
-                Text("Core ML • Rust Engine")
+                Text("Local Core ML • Rust profiles")
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(.cyan)
                 Spacer()
@@ -143,13 +152,18 @@ struct TextStudioView: View {
                     .font(.caption2)
                     .foregroundStyle(.secondary)
             }
-            Text(engine.loadedModelName ?? "Local Preview Mode (Tap Models to import .mlmodelc / .mlpackage)")
+            Text(engine.loadedModelName ?? "Import a compatible all-in-one local Core ML model")
                 .font(.caption)
                 .foregroundStyle(.white.opacity(0.85))
             Button("Open Core ML Model Manager (\(engine.savedModels.count) saved)") {
                 showModels = true
             }
             .font(.caption.weight(.semibold))
+            Text(engine.lastStatus)
+                .font(.caption2)
+                .foregroundStyle(engine.lastStatus.localizedCaseInsensitiveContains("failed")
+                    ? Color.red
+                    : Color.secondary)
         }
         .padding(14)
         .liquidGlass(in: RoundedRectangle(cornerRadius: 20, style: .continuous))
