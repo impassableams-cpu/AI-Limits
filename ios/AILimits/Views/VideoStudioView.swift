@@ -60,13 +60,17 @@ struct VideoStudioView: View {
                             Button {
                                 isPromptFocused = false
                                 hideKeyboard()
+                                player?.pause()
+                                player = nil
+                                videoURL = nil
+                                let freshSeed = engine.nextFreshSeed()
                                 Task {
                                     let url = await engine.generateVideoURL(
                                         prompt: prompt,
                                         dimension: UInt32(dimension),
                                         frameCount: UInt32(frameCount),
                                         fps: Int32(fps),
-                                        seed: UInt64.random(in: 1...99_999)
+                                        seed: freshSeed
                                     )
                                     videoURL = url
                                     if let url {

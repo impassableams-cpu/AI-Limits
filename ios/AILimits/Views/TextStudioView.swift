@@ -48,6 +48,7 @@ struct TextStudioView: View {
                                 Button {
                                     isPromptFocused = false
                                     hideKeyboard()
+                                    output = ""
                                     Task {
                                         output = await engine.generateText(
                                             prompt: prompt,

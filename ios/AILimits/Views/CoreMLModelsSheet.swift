@@ -10,14 +10,14 @@ struct CoreMLModelsSheet: View {
     var body: some View {
         NavigationStack {
             List {
-                Section("Import Your Own Core ML Model") {
+                Section("Import Your Own Core ML Model or Folder") {
                     Button {
                         showImporter = true
                     } label: {
-                        Label("Import .mlmodelc / .mlpackage / .mlmodel", systemImage: "plus.circle.fill")
+                        Label("Import Model or Compiled SD Folder", systemImage: "folder.badge.plus")
                     }
 
-                    Text("Models are copied into Documents/Models/ and stay available offline across launches. Files under 4,096 MB are accepted for A15 Bionic.")
+                    Text("Supports single .mlmodelc / .mlpackage / .mlmodel files AND full compiled folders dropped in Files app (like coreml-stable-diffusion-v1-5-palettized_split_einsum_v2_compiled, ~1.7 GB). Scans both AI Limits/ and AI Limits/Models/.")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
@@ -44,9 +44,9 @@ struct CoreMLModelsSheet: View {
                     .labelsHidden()
                 }
 
-                Section("Saved Models (\(engine.savedModels.count))") {
+                Section("Saved Models & Folders (\(engine.savedModels.count))") {
                     if engine.savedModels.isEmpty {
-                        Text("No Core ML models imported yet. Tap Import above or drop files into AI Limits/Models via Files app.")
+                        Text("No Core ML models found yet. Tap Import above or drop your folder into AI Limits/ or AI Limits/Models/ in the Files app.")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     } else {
@@ -55,7 +55,9 @@ struct CoreMLModelsSheet: View {
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text(model.name)
                                         .font(.subheadline.weight(.semibold))
-                                    Text("\(model.sizeMB) MB • \(engine.loadedModelName == model.name ? "Active" : "Tap to load")")
+                                        .lineLimit(2)
+                                    let kind = model.isPipelineFolder ? "SD Folder (\(model.componentCount) parts)" : "Core ML Model"
+                                    Text("\(model.sizeMB) MB • \(kind) • \(engine.loadedModelName == model.name ? "Active" : "Tap Load")")
                                         .font(.caption)
                                         .foregroundStyle(engine.loadedModelName == model.name ? .green : .secondary)
                                 }
@@ -87,6 +89,11 @@ struct CoreMLModelsSheet: View {
                     Section("Active Model Schema") {
                         Text(active)
                             .font(.subheadline.weight(.semibold))
+                        if !engine.loadedPipelineComponents.isEmpty {
+                            Text("Components: \(engine.loadedPipelineComponents.joined(separator: ", "))")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
                         if !engine.loadedModelInputs.isEmpty {
                             Text("Inputs: \(engine.loadedModelInputs.joined(separator: ", "))")
                                 .font(.caption)

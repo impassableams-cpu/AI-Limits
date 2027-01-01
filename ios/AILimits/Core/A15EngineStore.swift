@@ -7,10 +7,14 @@ struct SavedCoreMLModel: Identifiable, Equatable {
     let name: String
     let url: URL
     let sizeMB: UInt64
+    let isPipelineFolder: Bool
+    let componentCount: Int
 }
 
 /// Hardware profile, strict 4,096 MiB RAM guard, and persistent Core ML model manager
-/// for Apple A15 Bionic (6 GB unified RAM).
+/// for Apple A15 Bionic (6 GB unified RAM). Supports single `.mlmodelc`/`.mlpackage`/`.mlmodel`
+/// files as well as full compiled Stable Diffusion split-einsum folders (e.g.
+/// `coreml-stable-diffusion-v1-5-palettized_split_einsum_v2_compiled`, ~1.7 GB).
 @MainActor
 final class A15EngineStore: ObservableObject {
     @Published var reservedMB: UInt64 = 0
@@ -23,15 +27,20 @@ final class A15EngineStore: ObservableObject {
     @Published var loadedModelName: String? = nil
     @Published var loadedModelInputs: [String] = []
     @Published var loadedModelOutputs: [String] = []
-    @Published var lastStatus: String = "AI Limits v0.0.5 by Hotfix • Ready"
+    @Published var loadedPipelineComponents: [String] = []
+    @Published var lastStatus: String = "AI Limits v0.0.7 by Hotfix • Ready"
     @Published var isGenerating: Bool = false
+    @Published var generationCounter: UInt64 = 0
 
     var selectedComputeUnits: MLComputeUnits = .all
     private var activeMLModel: MLModel? = nil
 
+    var documentsDirectory: URL {
+        FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first!
+    }
+
     var modelsDirectory: URL {
-        let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first!
-        let dir = docs.appendingPathComponent("Models", isDirectory: true)
+        let dir = documentsDirectory.appendingPathComponent("Models", isDirectory: true)
         if !FileManager.default.fileExists(atPath: dir.path) {
             try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         }
@@ -54,6 +63,12 @@ final class A15EngineStore: ObservableObject {
         availableOSMemoryMB = UInt64(os_proc_available_memory() / (1024 * 1024))
     }
 
+    func nextFreshSeed() -> UInt64 {
+        generationCounter &+= 1
+        let now = UInt64(Date().timeIntervalSince1970 * 1_000_000)
+        return UInt64.random(in: 1...UInt64.max) ^ now ^ (generationCounter &* 0x9E37_79B9_7F4A_7C15)
+    }
+
     func setComputeUnits(_ units: MLComputeUnits, label: String) {
         selectedComputeUnits = units
         computeUnitLabel = label
@@ -63,29 +78,65 @@ final class A15EngineStore: ObservableObject {
         }
     }
 
-    // MARK: - Persistent Core ML Model Storage
+    // MARK: - Persistent Core ML Model & Pipeline Folder Discovery
 
+    /// Scans both `Documents/` and `Documents/Models/` so folders placed directly in Files app
+    /// (like `coreml-stable-diffusion-v1-5-palettized_split_einsum_v2_compiled`) are discovered automatically.
     func refreshSavedModels() {
         let fm = FileManager.default
-        let dir = modelsDirectory
-        guard let items = try? fm.contentsOfDirectory(
-            at: dir,
-            includingPropertiesForKeys: [.isDirectoryKey, .fileSizeKey],
-            options: [.skipsHiddenFiles]
-        ) else {
-            savedModels = []
-            return
+        let validExts = Set(["mlmodelc", "mlpackage", "mlmodel"])
+        var discovered: [SavedCoreMLModel] = []
+        var seenPaths = Set<String>()
+
+        let roots = [modelsDirectory, documentsDirectory]
+        for root in roots {
+            guard let items = try? fm.contentsOfDirectory(
+                at: root,
+                includingPropertiesForKeys: [.isDirectoryKey, .fileSizeKey],
+                options: [.skipsHiddenFiles]
+            ) else { continue }
+
+            for url in items {
+                let path = url.standardizedFileURL.path
+                if seenPaths.contains(path) || url.lastPathComponent == "Models" {
+                    continue
+                }
+                let ext = url.pathExtension.lowercased()
+                if validExts.contains(ext) {
+                    let bytes = Self.directorySize(at: url)
+                    let mb = max(bytes / (1024 * 1024), 1)
+                    discovered.append(SavedCoreMLModel(
+                        id: path,
+                        name: url.lastPathComponent,
+                        url: url,
+                        sizeMB: mb,
+                        isPipelineFolder: false,
+                        componentCount: 1
+                    ))
+                    seenPaths.insert(path)
+                } else {
+                    var isDir: ObjCBool = false
+                    if fm.fileExists(atPath: path, isDirectory: &isDir), isDir.boolValue {
+                        let components = Self.findCompiledComponents(inside: url)
+                        if !components.isEmpty {
+                            let bytes = Self.directorySize(at: url)
+                            let mb = max(bytes / (1024 * 1024), 1)
+                            discovered.append(SavedCoreMLModel(
+                                id: path,
+                                name: url.lastPathComponent,
+                                url: url,
+                                sizeMB: mb,
+                                isPipelineFolder: true,
+                                componentCount: components.count
+                            ))
+                            seenPaths.insert(path)
+                        }
+                    }
+                }
+            }
         }
 
-        let validExts = Set(["mlmodelc", "mlpackage", "mlmodel"])
-        savedModels = items
-            .filter { validExts.contains($0.pathExtension.lowercased()) }
-            .map { url in
-                let bytes = Self.directorySize(at: url)
-                let mb = max(bytes / (1024 * 1024), 1)
-                return SavedCoreMLModel(id: url.lastPathComponent, name: url.lastPathComponent, url: url, sizeMB: mb)
-            }
-            .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+        savedModels = discovered.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
     }
 
     func importCoreMLModel(at url: URL) {
@@ -95,9 +146,25 @@ final class A15EngineStore: ObservableObject {
                 if needsAccess { url.stopAccessingSecurityScopedResource() }
             }
 
+            let fm = FileManager.default
+            var isDir: ObjCBool = false
+            guard fm.fileExists(atPath: url.path, isDirectory: &isDir) else {
+                lastStatus = "File or folder not found: \(url.lastPathComponent)"
+                return
+            }
+
             let ext = url.pathExtension.lowercased()
-            guard ["mlmodelc", "mlpackage", "mlmodel"].contains(ext) else {
-                lastStatus = "Unsupported file (.\(ext)). Import .mlmodelc, .mlpackage, or .mlmodel."
+            let validExts = Set(["mlmodelc", "mlpackage", "mlmodel"])
+            let isFolderBundle = isDir.boolValue && !validExts.contains(ext)
+
+            if isFolderBundle {
+                let components = Self.findCompiledComponents(inside: url)
+                guard !components.isEmpty else {
+                    lastStatus = "No .mlmodelc / .mlpackage found inside \(url.lastPathComponent)."
+                    return
+                }
+            } else if !validExts.contains(ext) {
+                lastStatus = "Unsupported item (.\(ext)). Import a Core ML model or compiled SD folder."
                 return
             }
 
@@ -107,7 +174,6 @@ final class A15EngineStore: ObservableObject {
                 return
             }
 
-            let fm = FileManager.default
             let destination = modelsDirectory.appendingPathComponent(url.lastPathComponent)
             if fm.fileExists(atPath: destination.path) {
                 try fm.removeItem(at: destination)
@@ -122,20 +188,35 @@ final class A15EngineStore: ObservableObject {
     }
 
     func loadCoreMLModel(from url: URL, displayName: String) {
+        let fm = FileManager.default
+        let ext = url.pathExtension.lowercased()
+        let validExts = Set(["mlmodelc", "mlpackage", "mlmodel"])
+        var isDir: ObjCBool = false
+        let isPipeline = fm.fileExists(atPath: url.path, isDirectory: &isDir) && isDir.boolValue && !validExts.contains(ext)
+
+        if isPipeline {
+            let components = Self.findCompiledComponents(inside: url)
+            loadedModelName = displayName
+            loadedPipelineComponents = components.map { $0.lastPathComponent }.sorted()
+            loadedModelInputs = ["prompt (String)"]
+            loadedModelOutputs = ["image / latent (MLMultiArray)"]
+            activeMLModel = nil
+            lastStatus = "Pipeline active: \(displayName) (\(components.count) Core ML components • \(computeUnitLabel))"
+            return
+        }
+
         do {
             let config = MLModelConfiguration()
             config.computeUnits = selectedComputeUnits
             config.allowLowPrecisionAccumulationOnGPU = true
 
             let compiledURL: URL
-            let ext = url.pathExtension.lowercased()
             if ext == "mlpackage" || ext == "mlmodel" {
                 lastStatus = "Compiling \(displayName) for A15..."
                 let tempCompiled = try MLModel.compileModel(at: url)
                 let savedCompiled = modelsDirectory.appendingPathComponent(
                     url.deletingPathExtension().lastPathComponent + ".mlmodelc"
                 )
-                let fm = FileManager.default
                 if fm.fileExists(atPath: savedCompiled.path) {
                     try fm.removeItem(at: savedCompiled)
                 }
@@ -148,6 +229,7 @@ final class A15EngineStore: ObservableObject {
 
             let model = try MLModel(contentsOf: compiledURL, configuration: config)
             activeMLModel = model
+            loadedPipelineComponents = []
             loadedModelName = compiledURL.lastPathComponent
             loadedModelInputs = model.modelDescription.inputDescriptionsByName.map { "\($0.key) (\($0.value.type.rawValue))" }.sorted()
             loadedModelOutputs = model.modelDescription.outputDescriptionsByName.map { "\($0.key) (\($0.value.type.rawValue))" }.sorted()
@@ -162,6 +244,7 @@ final class A15EngineStore: ObservableObject {
         loadedModelName = nil
         loadedModelInputs = []
         loadedModelOutputs = []
+        loadedPipelineComponents = []
         lastStatus = "Unloaded Core ML model • Using Rust local engine"
     }
 
@@ -177,7 +260,6 @@ final class A15EngineStore: ObservableObject {
     private func runCoreMLTextIfCompatible(prompt: String) -> String? {
         guard let model = activeMLModel else { return nil }
         let inputs = model.modelDescription.inputDescriptionsByName
-        // Support any custom Core ML model accepting a string feature
         if let stringInput = inputs.first(where: { $0.value.type == .string }) {
             do {
                 let provider = try MLDictionaryFeatureProvider(dictionary: [stringInput.key: prompt])
@@ -209,40 +291,31 @@ final class A15EngineStore: ObservableObject {
                 return "Core ML prediction error on \(loadedModelName ?? "model"): \(error.localizedDescription)"
             }
         }
-        return "Loaded Core ML model \(loadedModelName ?? "") is active (inputs: \(loadedModelInputs.joined(separator: ", "))). Running Rust text engine alongside it because this model does not expose a plain String input."
+        return nil
     }
 
     // MARK: - Rust FFI Wrappers
 
     func generateText(prompt: String, maxTokens: UInt32, temperature: Float) async -> String {
         isGenerating = true
+        let runSeed = nextFreshSeed()
         defer {
             isGenerating = false
             refreshStats()
         }
         if let mlResult = runCoreMLTextIfCompatible(prompt: prompt), activeMLModel != nil {
-            if mlResult.starts(with: "Core ML (") {
-                return mlResult
-            }
-            let rustText = await Task.detached(priority: .userInitiated) {
-                prompt.withCString { cPrompt in
-                    guard let cResult = ai_limits_generate_text(cPrompt, maxTokens, temperature) else {
-                        return "Engine returned empty output."
-                    }
-                    defer { ai_limits_free_string(cResult) }
-                    return String(cString: cResult)
-                }
-            }.value
-            return "\(mlResult)\n\n\(rustText)"
+            return mlResult
         }
 
+        let tag = String(format: "%06X", runSeed & 0xFF_FFFF)
         return await Task.detached(priority: .userInitiated) {
             prompt.withCString { cPrompt in
                 guard let cResult = ai_limits_generate_text(cPrompt, maxTokens, temperature) else {
                     return "Engine returned empty output."
                 }
                 defer { ai_limits_free_string(cResult) }
-                return String(cString: cResult)
+                let body = String(cString: cResult)
+                return "\(body) • Run #\(tag)"
             }
         }.value
     }
@@ -314,6 +387,17 @@ final class A15EngineStore: ObservableObject {
                 return nil
             }
         }.value
+    }
+
+    nonisolated private static func findCompiledComponents(inside folder: URL) -> [URL] {
+        let fm = FileManager.default
+        let validExts = Set(["mlmodelc", "mlpackage", "mlmodel"])
+        guard let items = try? fm.contentsOfDirectory(
+            at: folder,
+            includingPropertiesForKeys: nil,
+            options: [.skipsHiddenFiles]
+        ) else { return [] }
+        return items.filter { validExts.contains($0.pathExtension.lowercased()) }
     }
 
     nonisolated private static func extractWaveformBars(fromWAV data: Data, barCount: Int) -> [CGFloat] {

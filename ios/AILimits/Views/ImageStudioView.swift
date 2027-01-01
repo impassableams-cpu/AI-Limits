@@ -53,13 +53,15 @@ struct ImageStudioView: View {
                             Button {
                                 isPromptFocused = false
                                 hideKeyboard()
-                                seed = Int.random(in: 1...99_999)
+                                generatedImage = nil
+                                let freshSeed = engine.nextFreshSeed()
+                                seed = Int(freshSeed % 99_999) + 1
                                 Task {
                                     generatedImage = await engine.generateImage(
                                         prompt: prompt,
                                         dimension: UInt32(dimension),
                                         steps: UInt32(steps),
-                                        seed: UInt64(seed)
+                                        seed: freshSeed
                                     )
                                 }
                             } label: {

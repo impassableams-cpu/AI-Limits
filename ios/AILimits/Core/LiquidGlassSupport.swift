@@ -93,7 +93,7 @@ struct MemoryGuardPill: View {
             Text("A15 • \(engine.reservedMB)/\(engine.hardCapMB) MB")
                 .font(.caption.weight(.semibold).monospacedDigit())
             Spacer(minLength: 4)
-            Text("Hotfix v0.0.5")
+            Text("Hotfix v0.0.7")
                 .font(.caption2.weight(.medium))
                 .foregroundStyle(.secondary)
         }

@@ -90,12 +90,15 @@ struct AudioStudioView: View {
                             Button {
                                 isPromptFocused = false
                                 hideKeyboard()
+                                stopPlayback()
+                                wavURL = nil
+                                waveformBars = []
+                                let freshSeed = engine.nextFreshSeed()
                                 Task {
-                                    stopPlayback()
                                     if let (url, bars) = await engine.generateAudioWAV(
                                         prompt: prompt,
                                         durationSeconds: UInt32(duration),
-                                        seed: UInt64.random(in: 1...99_999)
+                                        seed: freshSeed
                                     ) {
                                         wavURL = url
                                         waveformBars = bars

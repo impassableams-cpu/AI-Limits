@@ -73,7 +73,7 @@ fn cstr_to_string(ptr: *const c_char) -> String {
     unsafe { CStr::from_ptr(ptr).to_string_lossy().into_owned() }
 }
 
-static VERSION_INFO: &[u8] = b"AI Limits v0.0.5 by Hotfix (A15 Bionic | 4096 MiB Cap)\0";
+static VERSION_INFO: &[u8] = b"AI Limits v0.0.7 by Hotfix (A15 Bionic | 4096 MiB Cap)\0";
 
 #[no_mangle]
 pub extern "C" fn ai_limits_version_info() -> *const c_char {
