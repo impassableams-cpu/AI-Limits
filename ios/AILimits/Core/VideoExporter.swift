@@ -17,10 +17,17 @@ enum VideoExporter {
         }
 
         let writer = try AVAssetWriter(outputURL: outputURL, fileType: .mp4)
+        // High bitrate H.264 High Profile keeps crisp edges razor-sharp without macroblock blur.
+        let targetBitrate = max(width * height * 16, 4_000_000)
         let settings: [String: Any] = [
             AVVideoCodecKey: AVVideoCodecType.h264,
             AVVideoWidthKey: width,
             AVVideoHeightKey: height,
+            AVVideoCompressionPropertiesKey: [
+                AVVideoAverageBitRateKey: targetBitrate,
+                AVVideoMaxKeyFrameIntervalKey: 12,
+                AVVideoProfileLevelKey: AVVideoProfileLevelH264HighAutoLevel,
+            ],
         ]
         let input = AVAssetWriterInput(mediaType: .video, outputSettings: settings)
         input.expectsMediaDataInRealTime = false
@@ -62,7 +69,6 @@ enum VideoExporter {
                         let dstRow = dst.advanced(by: y * bytesPerRow)
                         let srcRow = srcBase.advanced(by: srcOffset + y * width * 4)
                         for x in 0..<width {
-                            // Convert RGBA -> ARGB
                             dstRow[x * 4] = srcRow[x * 4 + 3]
                             dstRow[x * 4 + 1] = srcRow[x * 4]
                             dstRow[x * 4 + 2] = srcRow[x * 4 + 1]

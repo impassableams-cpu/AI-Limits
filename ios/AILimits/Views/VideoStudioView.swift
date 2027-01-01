@@ -3,25 +3,37 @@ import AVKit
 
 struct VideoStudioView: View {
     @EnvironmentObject private var engine: A15EngineStore
-    @State private var prompt: String = "Sunset liquid ripple motion loop"
-    @State private var frameCount: Double = 16
+    @State private var prompt: String = "Synthwave mountain horizon flyover"
+    @State private var frameCount: Double = 18
     @State private var fps: Double = 12
-    @State private var dimension: Int = 256
+    @State private var dimension: Int = 384
     @State private var videoURL: URL? = nil
     @State private var player: AVPlayer? = nil
+    @State private var showModels = false
+    @FocusState private var isPromptFocused: Bool
 
-    private let allowedDims = [192, 256, 384]
+    private let allowedDims = [256, 384, 512]
 
     var body: some View {
         NavigationStack {
             ZStack {
                 LiquidBackdrop()
+                    .onTapGesture {
+                        isPromptFocused = false
+                        hideKeyboard()
+                    }
                 ScrollView {
                     VStack(alignment: .leading, spacing: 16) {
                         VStack(alignment: .leading, spacing: 12) {
-                            Label("Video Prompt (Max 384×384)", systemImage: "video.fill")
+                            Label("Video Prompt (Sharp up to 512×512)", systemImage: "video.fill")
                                 .font(.headline)
-                            TextField("Describe a motion loop...", text: $prompt, axis: .vertical)
+                            TextField("Describe motion (synthwave, ocean waves, space warp)...", text: $prompt, axis: .vertical)
+                                .focused($isPromptFocused)
+                                .submitLabel(.done)
+                                .onSubmit {
+                                    isPromptFocused = false
+                                    hideKeyboard()
+                                }
                                 .lineLimit(2...3)
                                 .padding(12)
                                 .background(.black.opacity(0.22), in: RoundedRectangle(cornerRadius: 14))
@@ -29,7 +41,7 @@ struct VideoStudioView: View {
 
                             Picker("Resolution", selection: $dimension) {
                                 ForEach(allowedDims, id: \.self) { dim in
-                                    Text("\(dim)×\(dim)").tag(dim)
+                                    Text("\(dim)p").tag(dim)
                                 }
                             }
                             .pickerStyle(.segmented)
@@ -46,6 +58,8 @@ struct VideoStudioView: View {
                             }
 
                             Button {
+                                isPromptFocused = false
+                                hideKeyboard()
                                 Task {
                                     let url = await engine.generateVideoURL(
                                         prompt: prompt,
@@ -62,7 +76,7 @@ struct VideoStudioView: View {
                                     }
                                 }
                             } label: {
-                                Label(engine.isGenerating ? "Encoding MP4..." : "Generate Video", systemImage: "film.stack")
+                                Label(engine.isGenerating ? "Encoding High-Bitrate MP4..." : "Generate Video", systemImage: "film.stack")
                                     .font(.subheadline.weight(.semibold))
                                     .frame(maxWidth: .infinity)
                                     .padding(.vertical, 12)
@@ -76,11 +90,11 @@ struct VideoStudioView: View {
                         if let player, let url = videoURL {
                             VStack(spacing: 12) {
                                 VideoPlayer(player: player)
-                                    .frame(height: 280)
+                                    .frame(height: 300)
                                     .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
 
                                 HStack {
-                                    Text("\(dimension)×\(dimension) • \(Int(frameCount))f @ \(Int(fps))fps")
+                                    Text("\(dimension)×\(dimension) • High Profile H.264 • \(Int(frameCount))f")
                                         .font(.caption.monospacedDigit())
                                         .foregroundStyle(.secondary)
                                     Spacer()
@@ -99,8 +113,29 @@ struct VideoStudioView: View {
                     .padding(.horizontal, 16)
                     .padding(.top, 8)
                 }
+                .scrollDismissesKeyboard(.interactively)
             }
             .navigationTitle("Video")
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button {
+                        showModels = true
+                    } label: {
+                        Label("Models", systemImage: "cpu")
+                    }
+                }
+                ToolbarItemGroup(placement: .keyboard) {
+                    Spacer()
+                    Button("Done") {
+                        isPromptFocused = false
+                        hideKeyboard()
+                    }
+                    .fontWeight(.semibold)
+                }
+            }
+            .sheet(isPresented: $showModels) {
+                CoreMLModelsSheet()
+            }
         }
     }
 }

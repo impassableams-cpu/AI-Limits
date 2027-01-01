@@ -67,39 +67,36 @@ jobs:
         run: |
           mkdir -p dist/Payload
           cp -R "ios/build/Build/Products/Release-iphoneos/AI Limits.app" dist/Payload/
-          # Ad-hoc sign binary inside Payload if ldid or codesign is present for cleaner LiveContainer loading
           cd dist
-          zip -qry "AI-Limits-0.0.1.ipa" Payload
-          ls -lh "AI-Limits-0.0.1.ipa"
+          zip -qry "AI-Limits-0.0.5.ipa" Payload
+          ls -lh "AI-Limits-0.0.5.ipa"
 
       - name: Upload IPA workflow artifact
         uses: actions/upload-artifact@v4
         with:
-          name: AI-Limits-0.0.1-ipa
-          path: dist/AI-Limits-0.0.1.ipa
+          name: AI-Limits-0.0.5-ipa
+          path: dist/AI-Limits-0.0.5.ipa
 
-      - name: Publish GitHub Release v0.0.1
+      - name: Publish GitHub Release v0.0.5
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v0.0.1
-          name: "AI Limits v0.0.1 — Hotfix"
+          tag_name: v0.0.5
+          name: "AI Limits v0.0.5 — Hotfix"
           draft: false
           prerelease: false
           generate_release_notes: true
           body: |
-            ## AI Limits v0.0.1 (Developer: Hotfix)
+            ## AI Limits v0.0.5 (Developer: Hotfix)
 
-            Locally hosted multimodal generative AI (**Text**, **Image**, **Video**, **Audio**) built in **Rust** + **SwiftUI (iOS 26 Liquid Glass)** + **Core ML**, optimized for **Apple A15 Bionic (6 GB unified RAM, strict 4,096 MiB ceiling)**.
+            Focused update keeping the **iOS 26 Liquid Glass** floating bottom bar intact while fixing Core ML authority, keyboard dismissal, image/video sharpness, and audio prompt variety.
 
-            ### Highlights
-            - **Native Apple Liquid Glass floating bottom bar** (`TabView` with `Text`, `Image`, `Video`, `Audio`, `.tabBarMinimizeBehavior(.onScrollDown)`, and live `.tabViewBottomAccessory` RAM pill)
-            - **Fast Rust Core Engine** compiled with `target-cpu=apple-a15` & thin LTO (`libai_limits_core.a`)
-            - **Strict 4 GB RAM Guard** with automatic LRU eviction across modalities (leaves 2 GB headroom for iOS / LiveContainer)
-            - **Core ML Ready**: import compiled `.mlmodelc` / `.mlpackage` models directly from Files app with A15 compute unit switching (`CPU + GPU + Neural Engine`)
-            - **Local Preview Synthesis**: instant offline text, RGBA image (≤512×512), MP4 video (≤384×384, ≤24 frames), and 24 kHz PCM WAV audio
+            ### What's Fixed in v0.0.5
+            - **Full Core ML Authority & Model Manager**: Registered `.mlmodelc`, `.mlpackage`, and `.mlmodel` document types in `Info.plist` + `onOpenURL`, persistent `Documents/Models/` storage, A15 compute unit switching (`CPU + GPU + Neural Engine`), schema inspection, and live `model.prediction(from:)` execution.
+            - **Auto Keyboard Dismissal**: Dismisses the keyboard automatically on Generate, adds a **Done** keyboard toolbar button, supports interactive scroll-to-dismiss and tap-outside dismiss across all 4 tabs.
+            - **Razor-Sharp Images & Videos**: Replaced soft blurry blobs with high-detail procedural scenes (city, mountains, ocean, forest, space, crystal/glass) + per-frame **3×3 unsharp-mask sharpening**. Images up to **1024×1024**, videos up to **512×512** exported with high-bitrate **H.264 High Profile**.
+            - **Distinct Prompt-Driven Audio**: Replaced static chords with 6 genuinely different synthesis modes (`drums/beat`, `rain/ocean`, `808 bass wobble`, `piano/lofi melody`, `retro synth`, `acoustic pluck`), real WAV waveform bars, and automatic playback reset.
 
             ### Install in LiveContainer
-            1. Download `AI-Limits-0.0.1.ipa` below.
-            2. Open **LiveContainer** on your iPhone → tap **+** → select `AI-Limits-0.0.1.ipa`.
-            3. Launch **AI Limits** and switch between **Text**, **Image**, **Video**, and **Audio** in the floating bottom bar.
-          files: dist/AI-Limits-0.0.1.ipa
+            1. Download `AI-Limits-0.0.5.ipa` below.
+            2. Open **LiveContainer** → tap **+** → select `AI-Limits-0.0.5.ipa`.
+          files: dist/AI-Limits-0.0.5.ipa

@@ -93,11 +93,17 @@ struct MemoryGuardPill: View {
             Text("A15 • \(engine.reservedMB)/\(engine.hardCapMB) MB")
                 .font(.caption.weight(.semibold).monospacedDigit())
             Spacer(minLength: 4)
-            Text("Hotfix v0.0.1")
+            Text("Hotfix v0.0.5")
                 .font(.caption2.weight(.medium))
                 .foregroundStyle(.secondary)
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 6)
+    }
+}
+
+extension View {
+    func hideKeyboard() {
+        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
     }
 }

@@ -2,7 +2,15 @@ import Foundation
 import CoreML
 import UIKit
 
-/// Hardware profile & strict 4,096 MiB RAM guard for Apple A15 Bionic (6 GB unified RAM).
+struct SavedCoreMLModel: Identifiable, Equatable {
+    let id: String
+    let name: String
+    let url: URL
+    let sizeMB: UInt64
+}
+
+/// Hardware profile, strict 4,096 MiB RAM guard, and persistent Core ML model manager
+/// for Apple A15 Bionic (6 GB unified RAM).
 @MainActor
 final class A15EngineStore: ObservableObject {
     @Published var reservedMB: UInt64 = 0
@@ -11,18 +19,31 @@ final class A15EngineStore: ObservableObject {
     @Published var evictionCount: UInt32 = 0
     @Published var availableOSMemoryMB: UInt64 = 0
     @Published var computeUnitLabel: String = "A15 All (CPU + GPU + NE)"
+    @Published var savedModels: [SavedCoreMLModel] = []
     @Published var loadedModelName: String? = nil
-    @Published var lastStatus: String = "AI Limits v0.0.1 by Hotfix • Ready"
+    @Published var loadedModelInputs: [String] = []
+    @Published var loadedModelOutputs: [String] = []
+    @Published var lastStatus: String = "AI Limits v0.0.5 by Hotfix • Ready"
     @Published var isGenerating: Bool = false
 
     var selectedComputeUnits: MLComputeUnits = .all
+    private var activeMLModel: MLModel? = nil
+
+    var modelsDirectory: URL {
+        let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first!
+        let dir = docs.appendingPathComponent("Models", isDirectory: true)
+        if !FileManager.default.fileExists(atPath: dir.path) {
+            try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        }
+        return dir
+    }
 
     init() {
         let physicalMB = UInt64(ProcessInfo.processInfo.physicalMemory / (1024 * 1024))
-        // Initialize Rust core guard capped strictly at 4,096 MiB.
         _ = ai_limits_init(max(physicalMB, 4_096))
         deviceRAMMB = physicalMB > 0 ? physicalMB : 6_144
         refreshStats()
+        refreshSavedModels()
     }
 
     func refreshStats() {
@@ -37,42 +58,158 @@ final class A15EngineStore: ObservableObject {
         selectedComputeUnits = units
         computeUnitLabel = label
         lastStatus = "Core ML compute units: \(label)"
+        if let name = loadedModelName, let saved = savedModels.first(where: { $0.name == name }) {
+            loadCoreMLModel(from: saved.url, displayName: saved.name)
+        }
     }
 
-    func attachCoreMLModel(at url: URL) {
+    // MARK: - Persistent Core ML Model Storage
+
+    func refreshSavedModels() {
+        let fm = FileManager.default
+        let dir = modelsDirectory
+        guard let items = try? fm.contentsOfDirectory(
+            at: dir,
+            includingPropertiesForKeys: [.isDirectoryKey, .fileSizeKey],
+            options: [.skipsHiddenFiles]
+        ) else {
+            savedModels = []
+            return
+        }
+
+        let validExts = Set(["mlmodelc", "mlpackage", "mlmodel"])
+        savedModels = items
+            .filter { validExts.contains($0.pathExtension.lowercased()) }
+            .map { url in
+                let bytes = Self.directorySize(at: url)
+                let mb = max(bytes / (1024 * 1024), 1)
+                return SavedCoreMLModel(id: url.lastPathComponent, name: url.lastPathComponent, url: url, sizeMB: mb)
+            }
+            .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+    }
+
+    func importCoreMLModel(at url: URL) {
         do {
             let needsAccess = url.startAccessingSecurityScopedResource()
             defer {
                 if needsAccess { url.stopAccessingSecurityScopedResource() }
             }
 
-            let attrs = try FileManager.default.attributesOfItem(atPath: url.path)
-            let bytes = (attrs[.size] as? UInt64) ?? 0
-            let sizeMB = max(bytes / (1024 * 1024), 1)
-
-            if sizeMB > hardCapMB {
-                lastStatus = "Rejected \(url.lastPathComponent): \(sizeMB) MB exceeds 4,096 MB cap."
+            let ext = url.pathExtension.lowercased()
+            guard ["mlmodelc", "mlpackage", "mlmodel"].contains(ext) else {
+                lastStatus = "Unsupported file (.\(ext)). Import .mlmodelc, .mlpackage, or .mlmodel."
                 return
             }
 
+            let sizeMB = max(Self.directorySize(at: url) / (1024 * 1024), 1)
+            if sizeMB > hardCapMB {
+                lastStatus = "Rejected \(url.lastPathComponent): \(sizeMB) MB exceeds 4,096 MB A15 cap."
+                return
+            }
+
+            let fm = FileManager.default
+            let destination = modelsDirectory.appendingPathComponent(url.lastPathComponent)
+            if fm.fileExists(atPath: destination.path) {
+                try fm.removeItem(at: destination)
+            }
+            try fm.copyItem(at: url, to: destination)
+
+            refreshSavedModels()
+            loadCoreMLModel(from: destination, displayName: destination.lastPathComponent)
+        } catch {
+            lastStatus = "Import failed: \(error.localizedDescription)"
+        }
+    }
+
+    func loadCoreMLModel(from url: URL, displayName: String) {
+        do {
             let config = MLModelConfiguration()
             config.computeUnits = selectedComputeUnits
             config.allowLowPrecisionAccumulationOnGPU = true
 
             let compiledURL: URL
-            if url.pathExtension == "mlpackage" || url.pathExtension == "mlmodel" {
-                compiledURL = try MLModel.compileModel(at: url)
+            let ext = url.pathExtension.lowercased()
+            if ext == "mlpackage" || ext == "mlmodel" {
+                lastStatus = "Compiling \(displayName) for A15..."
+                let tempCompiled = try MLModel.compileModel(at: url)
+                let savedCompiled = modelsDirectory.appendingPathComponent(
+                    url.deletingPathExtension().lastPathComponent + ".mlmodelc"
+                )
+                let fm = FileManager.default
+                if fm.fileExists(atPath: savedCompiled.path) {
+                    try fm.removeItem(at: savedCompiled)
+                }
+                try fm.copyItem(at: tempCompiled, to: savedCompiled)
+                compiledURL = savedCompiled
+                refreshSavedModels()
             } else {
                 compiledURL = url
             }
 
-            // Validate that Core ML can instantiate metadata cleanly.
-            let _ = try MLModel(contentsOf: compiledURL, configuration: config)
-            loadedModelName = url.lastPathComponent
-            lastStatus = "Loaded Core ML: \(url.lastPathComponent) (\(computeUnitLabel))"
+            let model = try MLModel(contentsOf: compiledURL, configuration: config)
+            activeMLModel = model
+            loadedModelName = compiledURL.lastPathComponent
+            loadedModelInputs = model.modelDescription.inputDescriptionsByName.map { "\($0.key) (\($0.value.type.rawValue))" }.sorted()
+            loadedModelOutputs = model.modelDescription.outputDescriptionsByName.map { "\($0.key) (\($0.value.type.rawValue))" }.sorted()
+            lastStatus = "Active Core ML: \(compiledURL.lastPathComponent) • \(computeUnitLabel)"
         } catch {
             lastStatus = "Core ML load error: \(error.localizedDescription)"
         }
+    }
+
+    func unloadModel() {
+        activeMLModel = nil
+        loadedModelName = nil
+        loadedModelInputs = []
+        loadedModelOutputs = []
+        lastStatus = "Unloaded Core ML model • Using Rust local engine"
+    }
+
+    func deleteModel(_ model: SavedCoreMLModel) {
+        if loadedModelName == model.name {
+            unloadModel()
+        }
+        try? FileManager.default.removeItem(at: model.url)
+        refreshSavedModels()
+        lastStatus = "Deleted \(model.name)"
+    }
+
+    private func runCoreMLTextIfCompatible(prompt: String) -> String? {
+        guard let model = activeMLModel else { return nil }
+        let inputs = model.modelDescription.inputDescriptionsByName
+        // Support any custom Core ML model accepting a string feature
+        if let stringInput = inputs.first(where: { $0.value.type == .string }) {
+            do {
+                let provider = try MLDictionaryFeatureProvider(dictionary: [stringInput.key: prompt])
+                let out = try model.prediction(from: provider)
+                var lines: [String] = ["Core ML (\(loadedModelName ?? "model")) inference succeeded:"]
+                for name in out.featureNames.sorted() {
+                    if let val = out.featureValue(for: name) {
+                        switch val.type {
+                        case .string:
+                            lines.append("• \(name): \(val.stringValue)")
+                        case .int64:
+                            lines.append("• \(name): \(val.int64Value)")
+                        case .double:
+                            lines.append(String(format: "• %@: %.4f", name, val.doubleValue))
+                        case .dictionary:
+                            let top = val.dictionaryValue
+                                .sorted { ($0.value.doubleValue) > ($1.value.doubleValue) }
+                                .prefix(5)
+                                .map { "\($0.key): \(String(format: "%.3f", $0.value.doubleValue))" }
+                                .joined(separator: ", ")
+                            lines.append("• \(name): {\(top)}")
+                        default:
+                            lines.append("• \(name): \(val.description)")
+                        }
+                    }
+                }
+                return lines.joined(separator: "\n")
+            } catch {
+                return "Core ML prediction error on \(loadedModelName ?? "model"): \(error.localizedDescription)"
+            }
+        }
+        return "Loaded Core ML model \(loadedModelName ?? "") is active (inputs: \(loadedModelInputs.joined(separator: ", "))). Running Rust text engine alongside it because this model does not expose a plain String input."
     }
 
     // MARK: - Rust FFI Wrappers
@@ -83,6 +220,22 @@ final class A15EngineStore: ObservableObject {
             isGenerating = false
             refreshStats()
         }
+        if let mlResult = runCoreMLTextIfCompatible(prompt: prompt), activeMLModel != nil {
+            if mlResult.starts(with: "Core ML (") {
+                return mlResult
+            }
+            let rustText = await Task.detached(priority: .userInitiated) {
+                prompt.withCString { cPrompt in
+                    guard let cResult = ai_limits_generate_text(cPrompt, maxTokens, temperature) else {
+                        return "Engine returned empty output."
+                    }
+                    defer { ai_limits_free_string(cResult) }
+                    return String(cString: cResult)
+                }
+            }.value
+            return "\(mlResult)\n\n\(rustText)"
+        }
+
         return await Task.detached(priority: .userInitiated) {
             prompt.withCString { cPrompt in
                 guard let cResult = ai_limits_generate_text(cPrompt, maxTokens, temperature) else {
@@ -138,7 +291,7 @@ final class A15EngineStore: ObservableObject {
         }.value
     }
 
-    func generateAudioWAV(prompt: String, durationSeconds: UInt32, seed: UInt64) async -> URL? {
+    func generateAudioWAV(prompt: String, durationSeconds: UInt32, seed: UInt64) async -> (URL, [CGFloat])? {
         isGenerating = true
         defer {
             isGenerating = false
@@ -149,17 +302,65 @@ final class A15EngineStore: ObservableObject {
                 ai_limits_generate_audio_wav(cPrompt, durationSeconds, seed)
             }
             defer { ai_limits_free_buffer(buf) }
-            guard let ptr = buf.ptr, buf.len > 0 else { return nil }
+            guard let ptr = buf.ptr, buf.len > 44 else { return nil }
             let data = Data(bytes: ptr, count: buf.len)
+            let bars = Self.extractWaveformBars(fromWAV: data, barCount: 28)
             let url = FileManager.default.temporaryDirectory
                 .appendingPathComponent("ai_limits_\(UUID().uuidString.prefix(8)).wav")
             do {
                 try data.write(to: url, options: .atomic)
-                return url
+                return (url, bars)
             } catch {
                 return nil
             }
         }.value
+    }
+
+    nonisolated private static func extractWaveformBars(fromWAV data: Data, barCount: Int) -> [CGFloat] {
+        guard data.count > 46, barCount > 0 else { return Array(repeating: 0.2, count: barCount) }
+        let pcmBytes = data.count - 44
+        let totalSamples = pcmBytes / 2
+        guard totalSamples > barCount else { return Array(repeating: 0.3, count: barCount) }
+
+        let chunk = totalSamples / barCount
+        var bars: [CGFloat] = []
+        bars.reserveCapacity(barCount)
+
+        data.withUnsafeBytes { raw in
+            guard let base = raw.baseAddress?.advanced(by: 44) else { return }
+            let samples = base.assumingMemoryBound(to: Int16.self)
+            for b in 0..<barCount {
+                var peak: Int32 = 0
+                let start = b * chunk
+                let end = min(start + chunk, totalSamples)
+                var i = start
+                while i < end {
+                    let s = abs(Int32(Int16(littleEndian: samples[i])))
+                    if s > peak { peak = s }
+                    i += max(1, chunk / 32)
+                }
+                let norm = CGFloat(peak) / CGFloat(Int16.max)
+                bars.append(max(0.12, min(1.0, norm)))
+            }
+        }
+        return bars
+    }
+
+    nonisolated private static func directorySize(at url: URL) -> UInt64 {
+        let fm = FileManager.default
+        var isDir: ObjCBool = false
+        guard fm.fileExists(atPath: url.path, isDirectory: &isDir) else { return 0 }
+        if !isDir.boolValue {
+            return (try? fm.attributesOfItem(atPath: url.path)[.size] as? UInt64) ?? 0
+        }
+        guard let enumerator = fm.enumerator(at: url, includingPropertiesForKeys: [.fileSizeKey]) else {
+            return 0
+        }
+        var total: UInt64 = 0
+        for case let fileURL as URL in enumerator {
+            total += (try? fileURL.resourceValues(forKeys: [.fileSizeKey]).fileSize).map { UInt64($0) } ?? 0
+        }
+        return total
     }
 
     nonisolated private static func imageFromRGBA(data: Data, width: Int, height: Int) -> UIImage? {

@@ -8,6 +8,9 @@ struct AILimitsApp: App {
         WindowGroup {
             ContentView()
                 .environmentObject(engine)
+                .onOpenURL { url in
+                    engine.importCoreMLModel(at: url)
+                }
         }
     }
 }

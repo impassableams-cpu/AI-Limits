@@ -73,7 +73,7 @@ fn cstr_to_string(ptr: *const c_char) -> String {
     unsafe { CStr::from_ptr(ptr).to_string_lossy().into_owned() }
 }
 
-static VERSION_INFO: &[u8] = b"AI Limits v0.0.1 by Hotfix (A15 Bionic | 4096 MiB Cap)\0";
+static VERSION_INFO: &[u8] = b"AI Limits v0.0.5 by Hotfix (A15 Bionic | 4096 MiB Cap)\0";
 
 #[no_mangle]
 pub extern "C" fn ai_limits_version_info() -> *const c_char {
@@ -252,26 +252,28 @@ mod tests {
 
     #[test]
     fn image_engine_caps_dimensions() {
-        let img = image_engine::generate_image("liquid glass ocean", 1024, 1024, 12, 42);
-        assert_eq!(img.width, 512);
-        assert_eq!(img.height, 512);
-        assert_eq!(img.rgba.len(), 512 * 512 * 4);
+        let img = image_engine::generate_image("cyberpunk neon city", 2048, 2048, 12, 42);
+        assert_eq!(img.width, 1024);
+        assert_eq!(img.height, 1024);
+        assert_eq!(img.rgba.len(), 1024 * 1024 * 4);
     }
 
     #[test]
     fn video_engine_caps_frames_and_dimensions() {
         let vid = video_engine::generate_video_frames("sunset loop", 800, 800, 60, 7);
-        assert_eq!(vid.width, 384);
-        assert_eq!(vid.height, 384);
+        assert_eq!(vid.width, 512);
+        assert_eq!(vid.height, 512);
         assert_eq!(vid.frame_count, 24);
-        assert_eq!(vid.rgba_frames.len(), 384 * 384 * 4 * 24);
+        assert_eq!(vid.rgba_frames.len(), 512 * 512 * 4 * 24);
     }
 
     #[test]
-    fn audio_engine_emits_valid_wav() {
-        let wav = audio_engine::generate_audio_wav("ambient glass chime", 2, 99);
-        assert_eq!(&wav[0..4], b"RIFF");
-        assert_eq!(&wav[8..12], b"WAVE");
-        assert_eq!(wav.len(), 44 + 2 * audio_engine::SAMPLE_RATE as usize * 2);
+    fn audio_engine_emits_valid_distinct_wavs() {
+        let drums = audio_engine::generate_audio_wav("heavy trap drum beat", 2, 11);
+        let rain = audio_engine::generate_audio_wav("calm ocean rain storm", 2, 11);
+        assert_eq!(&drums[0..4], b"RIFF");
+        assert_eq!(&drums[8..12], b"WAVE");
+        assert_eq!(drums.len(), 44 + 2 * audio_engine::SAMPLE_RATE as usize * 2);
+        assert_ne!(&drums[44..2048], &rain[44..2048]);
     }
 }

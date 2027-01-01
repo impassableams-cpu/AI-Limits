@@ -1,5 +1,4 @@
 import SwiftUI
-import UniformTypeIdentifiers
 import CoreML
 
 struct TextStudioView: View {
@@ -8,12 +7,17 @@ struct TextStudioView: View {
     @State private var output: String = ""
     @State private var maxTokens: Double = 512
     @State private var temperature: Double = 0.7
-    @State private var showImporter = false
+    @State private var showModels = false
+    @FocusState private var isPromptFocused: Bool
 
     var body: some View {
         NavigationStack {
             ZStack {
                 LiquidBackdrop()
+                    .onTapGesture {
+                        isPromptFocused = false
+                        hideKeyboard()
+                    }
                 ScrollView {
                     VStack(alignment: .leading, spacing: 16) {
                         headerCard
@@ -22,6 +26,7 @@ struct TextStudioView: View {
                             Label("Prompt", systemImage: "text.bubble.fill")
                                 .font(.headline)
                             TextEditor(text: $prompt)
+                                .focused($isPromptFocused)
                                 .scrollContentBackground(.hidden)
                                 .frame(minHeight: 92)
                                 .padding(10)
@@ -41,6 +46,8 @@ struct TextStudioView: View {
 
                             HStack(spacing: 12) {
                                 Button {
+                                    isPromptFocused = false
+                                    hideKeyboard()
                                     Task {
                                         output = await engine.generateText(
                                             prompt: prompt,
@@ -58,14 +65,16 @@ struct TextStudioView: View {
                                 .disabled(engine.isGenerating)
 
                                 Button {
-                                    showImporter = true
+                                    isPromptFocused = false
+                                    hideKeyboard()
+                                    showModels = true
                                 } label: {
-                                    Image(systemName: "square.and.arrow.down")
+                                    Image(systemName: "cpu")
                                         .font(.subheadline.weight(.semibold))
                                         .padding(12)
                                 }
                                 .liquidGlass(in: Circle(), interactive: true)
-                                .accessibilityLabel("Import Core ML Model")
+                                .accessibilityLabel("Manage Core ML Models")
                             }
                         }
                         .padding(16)
@@ -96,16 +105,28 @@ struct TextStudioView: View {
                     .padding(.horizontal, 16)
                     .padding(.top, 8)
                 }
+                .scrollDismissesKeyboard(.interactively)
             }
             .navigationTitle("Text")
-            .fileImporter(
-                isPresented: $showImporter,
-                allowedContentTypes: [.folder, .item],
-                allowsMultipleSelection: false
-            ) { result in
-                if case .success(let urls) = result, let first = urls.first {
-                    engine.attachCoreMLModel(at: first)
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button {
+                        showModels = true
+                    } label: {
+                        Label("Models", systemImage: "cpu")
+                    }
                 }
+                ToolbarItemGroup(placement: .keyboard) {
+                    Spacer()
+                    Button("Done") {
+                        isPromptFocused = false
+                        hideKeyboard()
+                    }
+                    .fontWeight(.semibold)
+                }
+            }
+            .sheet(isPresented: $showModels) {
+                CoreMLModelsSheet()
             }
         }
     }
@@ -121,19 +142,11 @@ struct TextStudioView: View {
                     .font(.caption2)
                     .foregroundStyle(.secondary)
             }
-            Text(engine.loadedModelName ?? "Local Preview Mode (Attach .mlmodelc / .mlpackage)")
+            Text(engine.loadedModelName ?? "Local Preview Mode (Tap Models to import .mlmodelc / .mlpackage)")
                 .font(.caption)
                 .foregroundStyle(.white.opacity(0.85))
-            Menu("Switch A15 Compute Units") {
-                Button("All (CPU + GPU + Neural Engine)") {
-                    engine.setComputeUnits(.all, label: "A15 All (CPU + GPU + NE)")
-                }
-                Button("CPU + GPU Only") {
-                    engine.setComputeUnits(.cpuAndGPU, label: "A15 CPU + GPU")
-                }
-                Button("CPU + Neural Engine") {
-                    engine.setComputeUnits(.cpuAndNeuralEngine, label: "A15 CPU + NE")
-                }
+            Button("Open Core ML Model Manager (\(engine.savedModels.count) saved)") {
+                showModels = true
             }
             .font(.caption.weight(.semibold))
         }

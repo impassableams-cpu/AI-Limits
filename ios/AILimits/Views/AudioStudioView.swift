@@ -1,44 +1,104 @@
 import SwiftUI
 import AVFoundation
 
+private final class AudioPlaybackDelegate: NSObject, AVAudioPlayerDelegate {
+    let onFinish: () -> Void
+    init(onFinish: @escaping () -> Void) {
+        self.onFinish = onFinish
+    }
+    func audioPlayerDidFinishPlaying(_ player: AVAudioPlayer, successfully flag: Bool) {
+        DispatchQueue.main.async {
+            self.onFinish()
+        }
+    }
+}
+
 struct AudioStudioView: View {
     @EnvironmentObject private var engine: A15EngineStore
-    @State private var prompt: String = "Calm ambient glass chime"
+    @State private var prompt: String = "Trap drum beat with heavy kick"
     @State private var duration: Double = 4
     @State private var wavURL: URL? = nil
+    @State private var waveformBars: [CGFloat] = []
     @State private var audioPlayer: AVAudioPlayer? = nil
+    @State private var playbackDelegate: AudioPlaybackDelegate? = nil
     @State private var isPlaying: Bool = false
+    @State private var showModels = false
+    @FocusState private var isPromptFocused: Bool
+
+    private let stylePresets = [
+        "Trap drum beat",
+        "Rain storm ocean",
+        "Lofi piano melody",
+        "808 bass wobble",
+        "Retro synth game",
+        "Acoustic guitar pluck",
+    ]
 
     var body: some View {
         NavigationStack {
             ZStack {
                 LiquidBackdrop()
+                    .onTapGesture {
+                        isPromptFocused = false
+                        hideKeyboard()
+                    }
                 ScrollView {
                     VStack(alignment: .leading, spacing: 16) {
                         VStack(alignment: .leading, spacing: 12) {
                             Label("Audio Prompt (24 kHz WAV)", systemImage: "waveform")
                                 .font(.headline)
-                            TextField("Describe sound or mood...", text: $prompt, axis: .vertical)
+                            TextField("Describe drums, rain, piano, bass, synth, guitar...", text: $prompt, axis: .vertical)
+                                .focused($isPromptFocused)
+                                .submitLabel(.done)
+                                .onSubmit {
+                                    isPromptFocused = false
+                                    hideKeyboard()
+                                }
                                 .lineLimit(2...3)
                                 .padding(12)
                                 .background(.black.opacity(0.22), in: RoundedRectangle(cornerRadius: 14))
                                 .foregroundStyle(.white)
 
+                            ScrollView(.horizontal, showsIndicators: false) {
+                                HStack(spacing: 8) {
+                                    ForEach(stylePresets, id: \.self) { preset in
+                                        Button(preset) {
+                                            prompt = preset
+                                            isPromptFocused = false
+                                            hideKeyboard()
+                                        }
+                                        .font(.caption.weight(.semibold))
+                                        .padding(.horizontal, 12)
+                                        .padding(.vertical, 6)
+                                        .background(
+                                            prompt.lowercased() == preset.lowercased()
+                                                ? Color.mint.opacity(0.38)
+                                                : Color.white.opacity(0.10),
+                                            in: Capsule()
+                                        )
+                                        .foregroundStyle(.white)
+                                    }
+                                }
+                            }
+
                             HStack {
                                 Text("Duration: \(Int(duration))s")
                                     .font(.caption.monospacedDigit())
-                                Slider(value: $duration, in: 1...8, step: 1)
+                                Slider(value: $duration, in: 2...8, step: 1)
                             }
 
                             Button {
+                                isPromptFocused = false
+                                hideKeyboard()
                                 Task {
                                     stopPlayback()
-                                    if let url = await engine.generateAudioWAV(
+                                    if let (url, bars) = await engine.generateAudioWAV(
                                         prompt: prompt,
                                         durationSeconds: UInt32(duration),
                                         seed: UInt64.random(in: 1...99_999)
                                     ) {
                                         wavURL = url
+                                        waveformBars = bars
                                         playAudio(url: url)
                                     }
                                 }
@@ -56,14 +116,15 @@ struct AudioStudioView: View {
 
                         if let url = wavURL {
                             VStack(spacing: 14) {
-                                HStack(spacing: 6) {
-                                    ForEach(0..<18, id: \.self) { i in
+                                HStack(alignment: .center, spacing: 4) {
+                                    ForEach(Array(waveformBars.enumerated()), id: \.offset) { _, amp in
                                         Capsule()
-                                            .fill(Color.mint.opacity(isPlaying ? 0.9 : 0.45))
-                                            .frame(width: 6, height: CGFloat(14 + ((i * 19) % 34)))
+                                            .fill(Color.mint.opacity(isPlaying ? 0.95 : 0.55))
+                                            .frame(maxWidth: .infinity)
+                                            .frame(height: max(8, amp * 58))
                                     }
                                 }
-                                .frame(height: 54)
+                                .frame(height: 62)
 
                                 HStack {
                                     Button {
@@ -97,8 +158,29 @@ struct AudioStudioView: View {
                     .padding(.horizontal, 16)
                     .padding(.top, 8)
                 }
+                .scrollDismissesKeyboard(.interactively)
             }
             .navigationTitle("Audio")
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button {
+                        showModels = true
+                    } label: {
+                        Label("Models", systemImage: "cpu")
+                    }
+                }
+                ToolbarItemGroup(placement: .keyboard) {
+                    Spacer()
+                    Button("Done") {
+                        isPromptFocused = false
+                        hideKeyboard()
+                    }
+                    .fontWeight(.semibold)
+                }
+            }
+            .sheet(isPresented: $showModels) {
+                CoreMLModelsSheet()
+            }
             .onDisappear {
                 stopPlayback()
             }
@@ -110,6 +192,11 @@ struct AudioStudioView: View {
             try AVAudioSession.sharedInstance().setCategory(.playback, mode: .default)
             try AVAudioSession.sharedInstance().setActive(true)
             let p = try AVAudioPlayer(contentsOf: url)
+            let delegate = AudioPlaybackDelegate {
+                isPlaying = false
+            }
+            playbackDelegate = delegate
+            p.delegate = delegate
             p.numberOfLoops = 0
             p.prepareToPlay()
             p.play()
